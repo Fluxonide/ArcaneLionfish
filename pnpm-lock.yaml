@@ -17,9 +17,6 @@ importers:
       mime-types:
         specifier: ^2.1.34
         version: 2.1.35
-      pnpm:
-        specifier: ^10.32.1
-        version: 10.32.1
       sharp:
         specifier: ^0.34.5
         version: 0.34.5
@@ -603,11 +600,6 @@ packages:
     resolution: {integrity: sha512-V7+vQEJ06Z+c5tSye8S+nHUfI51xoXIXjHQ99cQtKUkQqqO1kO/KCJUfZXuB47h/YBlDhah2H3hdUGXn8ie0oA==}
     engines: {node: '>=8.6'}
 
-  pnpm@10.32.1:
-    resolution: {integrity: sha512-pwaTjw6JrBRWtlY+q07fHR+vM2jRGR/FxZeQ6W3JGORFarLmfWE94QQ9LoyB+HMD5rQNT/7KnfFe8a1Wc0jyvg==}
-    engines: {node: '>=18.12'}
-    hasBin: true
-
   queue-microtask@1.2.3:
     resolution: {integrity: sha512-NuaNSa6flKT5JaSYQzJok04JzTL1CA6aGhv5rfLW3PgqA+M2ChpZQnAC8h8i4ZFkBS8X5RqkDBHA7r4hej3K9A==}
 
@@ -1160,8 +1152,6 @@ snapshots:
   path-key@3.1.1: {}
 
   picomatch@2.3.2: {}
-
-  pnpm@10.32.1: {}
 
   queue-microtask@1.2.3: {}
 
