@@ -145,7 +145,7 @@ func (b *bot) batch(ctx context.Context, r request, header, source string, p *pr
 		if ctx.Err() != nil {
 			log.Printf("INFO  %s cancelled", label)
 		} else {
-			log.Printf("WARN  %s · failed to load input", label)
+			p.recordFailure(label+" · "+r.tr("input", "输入"), source, err)
 		}
 		v.summary = r.tr("Invalid or unavailable list or URL.", "列表或链接无效。")
 		p.set(v)
@@ -179,9 +179,10 @@ func (b *bot) batch(ctx context.Context, r request, header, source string, p *pr
 			if ctx.Err() != nil {
 				break
 			}
-			log.Printf("WARN  %s · file %d/%d failed (%T)", label, i+1, v.total, err)
+			location := fmt.Sprintf(r.tr("%s · file %d/%d", "%s · 文件 %d/%d"), label, i+1, v.total)
+			p.recordFailure(location, item.URL, err)
 			v.failed++
-		} else if err = b.db.RecordUpload(r.peer.UserID); err != nil {
+		} else if err := b.db.RecordUpload(r.peer.UserID); err != nil {
 			log.Printf("ERROR Could not save upload count · %v", err)
 		}
 		v.finished++

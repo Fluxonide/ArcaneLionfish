@@ -43,6 +43,7 @@ func counts(r request, done, failed int) string {
 // A single worker owns one live message. Timer ticks and button presses
 // read a snapshot without blocking the transfer on a Telegram edit.
 type progress struct {
+	failures    strings.Builder // Written only by the transfer worker.
 	b           *bot
 	r           request
 	ctx         context.Context
@@ -131,9 +132,19 @@ func (p *progress) finish(header, summary string) {
 		header = p.r.tr("Cancelled", "已取消")
 		summary = counts(p.r, p.view.finished-p.view.failed, p.view.failed)
 	}
+	details := p.failures.String()
+	overflow := len(details) > 0 && len(header)+len(summary)+len(details) > 3900
+	if overflow {
+		summary += "\n\n" + p.r.tr("Full failure report attached separately.", "完整失败报告见附件。")
+	} else if details != "" {
+		summary += "\n\n" + p.r.tr("Failed items", "失败项目") + details
+	}
 	p.view = progressView{header: header, summary: summary, source: source}
 	p.mu.Unlock()
 	p.render(true, 0)
+	if overflow {
+		p.sendFailureReport(details)
+	}
 }
 
 func (p *progress) render(final bool, requestedID int) {
