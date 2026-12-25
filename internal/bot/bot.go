@@ -99,7 +99,7 @@ func Run() error {
 		defer srv.Close()
 		go func() {
 			if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-				log.Print(err)
+				log.Printf("ERROR Health server · %v", err)
 				stop()
 			}
 		}()
@@ -130,7 +130,10 @@ func Run() error {
 		}
 		b.files = transfer.Service{Client: b.client, Limits: &b.limits, API: b.api, Send: b.send, Channel: b.channel, ReplyDelay: 3 * time.Second}
 		close(ready)
-		log.Print("Bot ready")
+		log.Print("INFO  Bot ready · Telegram connected")
+		if cfg.Port != "" {
+			log.Printf("INFO  Health check · /health · port %s", cfg.Port)
+		}
 		return b.queue.Run(c)
 	})
 }

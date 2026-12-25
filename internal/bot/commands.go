@@ -136,16 +136,24 @@ func deleteIDs(s string, channel int64) []int {
 }
 
 func (b *bot) batch(ctx context.Context, r request, header, source string, p *progress) (int, int) {
+	label, _, _ := strings.Cut(header, "\n")
 	v := progressView{header: header, source: source, start: time.Now()}
 	p.set(v)
 	p.render(false, 0)
 	items, err := b.files.Items(ctx, r.text, r.list, r.mirror)
 	if err != nil {
+		if ctx.Err() != nil {
+			log.Printf("INFO  %s cancelled", label)
+		} else {
+			log.Printf("WARN  %s · failed to load input", label)
+		}
 		v.summary = r.tr("Invalid or unavailable list or URL.", "列表或链接无效。")
 		p.set(v)
 		return 0, 1
 	}
 	v.total = len(items)
+	log.Printf("INFO  %s started · %d files", label, v.total)
+	lastLog := time.Now()
 	for i, item := range items {
 		if ctx.Err() != nil {
 			break
@@ -171,14 +179,23 @@ func (b *bot) batch(ctx context.Context, r request, header, source string, p *pr
 			if ctx.Err() != nil {
 				break
 			}
-			log.Printf("item %d failed (%T)", i+1, err)
+			log.Printf("WARN  %s · file %d/%d failed (%T)", label, i+1, v.total, err)
 			v.failed++
 		} else if err = b.db.RecordUpload(r.peer.UserID); err != nil {
-			log.Print(err)
+			log.Printf("ERROR Could not save upload count · %v", err)
 		}
 		v.finished++
+		if v.finished < v.total && time.Since(lastLog) >= 30*time.Second {
+			log.Printf("INFO  %s · %d/%d processed · %d failed", label, v.finished, v.total, v.failed)
+			lastLog = time.Now()
+		}
 		p.set(v)
 	}
+	state := "complete"
+	if ctx.Err() != nil {
+		state = "cancelled"
+	}
+	log.Printf("INFO  %s %s · %d sent · %d failed · %s", label, state, v.finished-v.failed, v.failed, time.Since(v.start).Round(time.Second))
 	return v.finished - v.failed, v.failed
 }
 

@@ -117,7 +117,7 @@ func (b *Service) Upload(ctx context.Context, it Item, show bool, report func(st
 			return ctx.Err()
 		}
 		if previewErr != nil {
-			log.Printf("preview failed, sending original only: %v", previewErr)
+			log.Printf("WARN  Preview failed, sending original only: %v", previewErr)
 		} else {
 			dest.Reply(id)
 			report("original", 0)

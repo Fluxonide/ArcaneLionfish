@@ -108,7 +108,11 @@ func (l *Limiter) backoff(g rpcGroup, err error) bool {
 		*target = deadline
 	}
 	l.mu.Unlock()
-	log.Printf("Telegram rate limit: group=%d global=%t pause=%s", g, global, wait)
+	scope := "all requests"
+	if !global {
+		scope = [groupCount]string{"other requests", "channel posts", "private messages", "callbacks", "file transfers"}[g]
+	}
+	log.Printf("WARN  Telegram rate limit · pausing %s for %s", scope, wait)
 	return true
 }
 

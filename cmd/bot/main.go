@@ -9,7 +9,9 @@ import (
 )
 
 func main() {
+	log.SetFlags(log.Ltime | log.LUTC)
+	log.Print("INFO  Starting ArcaneLionfish")
 	if err := bot.Run(); err != nil && !errors.Is(err, context.Canceled) {
-		log.Fatal(err)
+		log.Fatalf("ERROR Bot stopped · %v", err)
 	}
 }

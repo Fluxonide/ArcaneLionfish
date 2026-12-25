@@ -194,7 +194,7 @@ func (p *progress) render(final bool, requestedID int) {
 		_, err = dst.Edit(p.id).StyledText(ctx, parts...)
 	}
 	if err != nil && !tgerr.Is(err, "MESSAGE_NOT_MODIFIED") {
-		log.Printf("progress update failed: %T", err)
+		log.Printf("WARN  Progress update failed: %T", err)
 		return
 	}
 	p.last = text

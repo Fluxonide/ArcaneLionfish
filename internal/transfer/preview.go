@@ -77,7 +77,7 @@ func (b *Service) sendPreview(ctx context.Context, f *os.File, raw string, up *u
 				return 0, ctx.Err()
 			}
 			last = err
-			log.Printf("photo %dpx attempt %d: %v", size, attempt+1, err)
+			log.Printf("WARN  Photo %dpx attempt %d: %v", size, attempt+1, err)
 		}
 	}
 	return 0, last
