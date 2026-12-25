@@ -18,7 +18,7 @@ import (
 	"github.com/disintegration/imaging"
 	"github.com/gotd/td/telegram/downloader"
 	"github.com/gotd/td/telegram/message"
-	"github.com/gotd/td/telegram/message/styling"
+
 	"github.com/gotd/td/telegram/message/unpack"
 	"github.com/gotd/td/telegram/uploader"
 	"github.com/gotd/td/tg"
@@ -70,23 +70,6 @@ func (b *bot) items(ctx context.Context, r request) ([]item, error) {
 		}
 		return parseList(l.buf.String())
 	}
-	if strings.HasPrefix(r.text, "/") && strings.Contains(r.text, "\n/") {
-		var all []item
-		for i, block := range strings.Split(r.text, "\n/") {
-			if i > 0 {
-				block = "/" + block
-			}
-			part, err := b.commandItems(ctx, strings.TrimSpace(block))
-			if err != nil {
-				return nil, err
-			}
-			if len(all)+len(part) > 500 {
-				return nil, tooLarge
-			}
-			all = append(all, part...)
-		}
-		return all, nil
-	}
 	return b.commandItems(ctx, r.text)
 }
 
@@ -94,7 +77,7 @@ func (b *bot) commandItems(ctx context.Context, text string) ([]item, error) {
 	cmd, arg := split(text)
 	cmd, _, _ = strings.Cut(cmd, "@")
 	switch cmd {
-	case "/send":
+	case "/send", "/s":
 		raw, caption := split(arg)
 		if !validURL(raw) {
 			return nil, invalid
@@ -113,7 +96,7 @@ func (b *bot) commandItems(ctx context.Context, text string) ([]item, error) {
 		if err != nil {
 			return nil, err
 		}
-		return parseList(string(data))
+		return parseList(strings.Join(listURLs.FindAllString(string(data), -1), " "))
 	default:
 		return parseList(text)
 	}
@@ -192,7 +175,7 @@ func (b *bot) transfer(ctx context.Context, it item, show bool, report func(stri
 	if thumb != nil {
 		photo, err := up.FromBytes(ctx, "preview.jpg", thumb)
 		if err == nil {
-			id, err := unpack.MessageID(b.send.To(b.channel).Media(ctx, message.UploadedPhoto(photo, styling.Plain(caption(it.url)))))
+			id, err := unpack.MessageID(b.send.To(b.channel).Media(ctx, message.UploadedPhoto(photo, sourceCaption(it.url))))
 			if err == nil {
 				dest.Reply(id)
 				if it.caption == it.url {
@@ -205,7 +188,7 @@ func (b *bot) transfer(ctx context.Context, it item, show bool, report func(stri
 	if typ == "" {
 		typ = "application/octet-stream"
 	}
-	_, err = dest.Media(ctx, message.File(file, styling.Plain(caption(it.caption))).Filename(name).MIME(typ))
+	_, err = dest.Media(ctx, message.File(file, fileCaption(it)).Filename(name).MIME(typ))
 	return err
 }
 
