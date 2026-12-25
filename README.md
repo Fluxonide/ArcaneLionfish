@@ -23,6 +23,10 @@ Alternatively run `docker compose up -d --build`. Compose uses a named volume fo
 
 ## Private chat commands
 
+Open /start for Transfers, Settings and How to send. Transfers shows your queue and published count. Settings lets you switch previews and language. The Source button opens the hosted list. Cancel all asks for confirmation and affects only your transfers. The /cancel command still acts immediately.
+
+The progress bar counts finished items, including failed attempts after retries. The file number identifies the current transfer. The time estimate uses the average time per finished item.
+
 | Input | Result |
 | --- | --- |
 | One or more HTTP(S) links | Publish each original with its source link |
@@ -36,7 +40,7 @@ Alternatively run `docker compose up -d --build`. Compose uses a named volume fo
 | /cancel | Stop your current job and remove your pending jobs |
 | /del FIRST_LINK LAST_LINK | Admin only. Delete up to 100 messages inclusively using two ordered https://t.me/c/CHANNEL/ID links from the configured channel |
 
-Use /s and /d as aliases for /send and /dl. Put commands at the start of a line. Each heading is posted before its list is downloaded. The next pair waits for that list to finish, even if some files failed. Multiple lists get separate progress messages and a combined summary.
+Use /s and /d as aliases for /send and /dl. Put commands at the start of a line. Each heading is posted before its list is downloaded. The next pair waits for that list to finish, even if some files failed. One live message follows the current list across all batches and becomes the combined summary.
 
 ```text
 /s #album First title
@@ -54,9 +58,9 @@ Hosted lists can include surrounding text. Image previews include the source URL
 ## Resource and hosting limits
 
 - Up to 32 waiting jobs, 500 items per list and 256 KiB per list. Queued jobs live in memory and are lost on restart.
-- One active file, two Telegram upload workers, up to three HTTP attempts with a 45-minute timeout each. Telegram flood waits pause the affected call. Progress updates are throttled to ten seconds.
+- One active file, two Telegram upload workers, up to three HTTP attempts with a 45-minute timeout each. Telegram flood waits pause new requests across the main and download connections for the requested duration plus one second. Slow mode pauses the affected request group. Channel posts are spaced at least three seconds apart. Cooldowns and queues are in memory. The live message checks for changes every five seconds. Refresh requests an immediate update at most once every two seconds, subject to Telegram cooldowns. Batch changes and completion appear immediately.
 - Allow disk space in TMPDIR for the largest download, up to 2000 MiB. Use disk-backed storage. A memory-backed temporary directory counts against RAM. Linux releases the file on close or process exit.
-- JPEG, PNG and WebP previews are limited to 8 megapixels and 32 MiB of input. The JPEG fits within 1280 × 1280 and 1 MiB. Larger images and failed previews fall back to the original. GOMEMLIMIT is a soft Go runtime target.
+- For JPEG, PNG and WebP links, libvips creates a separate JPEG at quality 65, up to 1280 × 1280 without upscaling. It reduces resolution and quality if the result exceeds 1,000,000 bytes. The bot posts the photo with its source link, waits three seconds, then replies to it with the untouched original as a file. If Telegram rejects the photo, the bot retries and tries a 1024-pixel preview. If preview processing or delivery fails, it logs the error and sends the original alone. GOMEMLIMIT applies to Go and excludes the libvips subprocess.
 - Render and Railway use the Dockerfile. Render Free can sleep while the bot waits for Telegram, and local state can disappear on redeployment. For continuous service use an always-on host with persistent /app/data and enough outbound bandwidth. Cloudzyro deployment is unverified.
 
 ## Migration and checks

@@ -84,6 +84,7 @@ func blocks(r request) []block {
 }
 
 func (b *bot) process(ctx context.Context, r request) {
+
 	plan := blocks(r)
 	total := 0
 	for _, part := range plan {
@@ -92,13 +93,30 @@ func (b *bot) process(ctx context.Context, r request) {
 		}
 	}
 	start := time.Now()
-	var master func(string)
-	if total > 1 {
-		master = b.status(ctx, r, fmt.Sprintf("📥 Starting %d batch downloads…", total))
-	}
+	var live *progress
+	var index, success, failed int
+	var finalHeader string
+	defer func() {
+		if live == nil {
+			return
+		}
+		label := finalHeader
+		if total > 1 {
+			label = fmt.Sprintf(r.tr("All %d batches complete", "全部 %d 批已完成"), total)
+		}
+		summary := fmt.Sprintf("%s\n%s · %s", bar(success+failed, success+failed), counts(r, success, failed), time.Since(start).Round(time.Second))
+		live.mu.Lock()
+		if total <= 1 && live.view.summary != "" {
+			summary = live.view.summary
+		}
+		if total > 1 {
+			live.view.source = ""
+		}
+		live.mu.Unlock()
+		live.finish(label, summary)
+	}()
 	notify := func(s string) { _, _ = b.send.To(r.peer).Text(ctx, s) }
 	var title string
-	var index, success, failed int
 	for _, part := range plan {
 		if ctx.Err() != nil {
 			return
@@ -124,30 +142,29 @@ func (b *bot) process(ctx context.Context, r request) {
 				if strings.HasPrefix(title, "#") {
 					_, title = split(title)
 				}
-				if master == nil {
+				if total == 0 {
 					notify("Message sent to log channel.")
 				}
 				continue
 			}
 		}
-		header := r.tr("Processing…", "处理中…")
+		header := r.tr("Transfer", "传输")
+		source := ""
 		if part.cmd == "/dl" {
 			index++
-			header = fmt.Sprintf("📥 Batch %d/%d\n%s\n%s", index, total, title, part.arg)
+			header = fmt.Sprintf(r.tr("Batch %d/%d", "批次 %d/%d"), index, total)
+			if title != "" {
+				header += "\n" + shortTitle(title)
+			}
+			source = part.arg
 			title = ""
 		}
-		ok, bad := b.batch(ctx, r, header)
-		if ctx.Err() != nil {
-			return
+		if live == nil {
+			live = b.newProgress(ctx, r)
 		}
-		if master != nil && part.cmd == "/dl" {
-			success += ok
-			failed += bad
-			label := fmt.Sprintf("%d/%d batches complete", index, total)
-			if index == total {
-				label = fmt.Sprintf("All %d batches complete", total)
-			}
-			master(fmt.Sprintf("%s\n%d successful · %d failed · %s", label, success, failed, time.Since(start).Round(time.Second)))
-		}
+		finalHeader = header
+		ok, bad := b.batch(ctx, r, header, source, live)
+		success += ok
+		failed += bad
 	}
 }
