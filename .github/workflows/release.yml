@@ -1,0 +1,79 @@
+name: Linux release
+on:
+  push:
+    tags: ['v*']
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+permissions:
+  contents: write
+  packages: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Select release track
+        shell: bash
+        run: |
+          version='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)'
+          if [[ "$GITHUB_REF_NAME" =~ ${version}$ ]]; then
+            track=latest
+          elif [[ "$GITHUB_REF_NAME" =~ ${version}-rc\.(0|[1-9][0-9]*)$ ]]; then
+            track=rc
+          else
+            echo "::error::Use v1.2.3 for stable or v1.2.3-rc.1 for a release candidate."
+            exit 1
+          fi
+          repo="ghcr.io/${GITHUB_REPOSITORY,,}"
+          {
+            echo "IMAGE=$repo:$GITHUB_REF_NAME"
+            echo "ALIAS=$repo:$track"
+            echo "TRACK=$track"
+          } >> "$GITHUB_ENV"
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          tags: ${{ env.IMAGE }}
+          labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Package the tested binary
+        run: |
+          mkdir -p dist
+          container=$(docker create "$IMAGE")
+          trap 'docker rm "$container"' EXIT
+          docker cp "$container:/app/bot" dist/arcanelionfish
+          make package
+          (cd dist && sha256sum -c SHA256SUMS)
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish image and release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [[ "$TRACK" == rc ]]; then
+            flags=(--prerelease --latest=false)
+          else
+            flags=(--prerelease=false --latest)
+          fi
+          assets=(dist/arcanelionfish-linux-amd64.tar.gz dist/SHA256SUMS)
+          docker push "$IMAGE"
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "${assets[@]}" --clobber
+            gh release edit "$GITHUB_REF_NAME" "${flags[@]}"
+          else
+            gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" \
+              "${flags[@]}" --notes "Linux amd64 image with libvips included: $IMAGE. Tracking image: $ALIAS. The native archive requires libvips-tools for image previews." \
+              "${assets[@]}"
+          fi
+          docker tag "$IMAGE" "$ALIAS"
+          docker push "$ALIAS"
