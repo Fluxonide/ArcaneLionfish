@@ -2,6 +2,10 @@
 
 A private Telegram uploader written in Go. It uses gotd/td over MTProto, one FIFO transfer worker and SQLite. It forwards existing Telegram media directly and streams HTTP downloads to temporary disk before uploading the original as a document.
 
+## Project layout
+
+The root `main.go` starts the application. Bot code and its tests live in `internal/bot/`. Run commands from the repository root so the bot finds its existing `.env` and `data/`.
+
 ## Run on Linux
 
 Use Go 1.24 or newer, a C compiler, CGO for SQLite and the libvips CLI for previews. Install `libvips-tools` on Debian/Ubuntu or `libvips` on Arch. Docker includes the CLI. If you already have a .env file, keep it. Otherwise copy .env.example to .env and fill in the credentials.
@@ -67,4 +71,4 @@ Hosted lists can include surrounding text. Image previews include the source URL
 
 The Go version starts a separate session and fresh counters and settings. It does not import the previous TypeScript app’s JSON cache or settings.
 
-Run `go vet ./...` and `go test -bench Stream -benchtime=1x -benchmem` for local checks. The benchmark streams 100 MiB from a local HTTP server without contacting Telegram. For a live check use a private test channel and confirm /stats, a small /send upload, a preview and /cancel before trying large batches.
+Run `go vet ./...` and `go test -bench Stream -benchtime=1x -benchmem ./internal/bot` for local checks. The benchmark streams 100 MiB from a local HTTP server without contacting Telegram. For a live check use a private test channel and confirm /stats, a small /send upload, a preview and /cancel before trying large batches.
