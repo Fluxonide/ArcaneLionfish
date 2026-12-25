@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"image"
 	"image/jpeg"
 	"io"
@@ -10,10 +11,15 @@ import (
 	"net/http/httptest"
 	"os"
 	"slices"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf16"
 
+	"github.com/gotd/td/bin"
+	"github.com/gotd/td/telegram"
+	"github.com/gotd/td/telegram/message"
 	"github.com/gotd/td/tg"
 )
 
@@ -153,9 +159,16 @@ func TestStore(t *testing.T) {
 
 func TestMultipleCommands(t *testing.T) {
 	b := bot{}
-	items, err := b.items(t.Context(), request{text: "/send https://one.test title\nsecond line\n/send https://two.test more"})
-	if err != nil || len(items) != 2 || items[0].caption != "title\nsecond line" || items[1].caption != "more" {
-		t.Fatal(items, err)
+	var items []item
+	for _, part := range blocks(request{text: "/send https://one.test title\nsecond line\n/send https://two.test more"}) {
+		parsed, err := b.commandItems(t.Context(), part.text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		items = append(items, parsed...)
+	}
+	if len(items) != 2 || items[0].caption != "title\nsecond line" || items[1].caption != "more" {
+		t.Fatal(items)
 	}
 }
 
@@ -187,5 +200,110 @@ func BenchmarkStream(b *testing.B) {
 		if info, err := f.Stat(); err != nil || info.Size() != size {
 			b.Fatal("incomplete transfer")
 		}
+	}
+}
+
+func TestPairedBatches(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := os.Mkdir("data", 0700); err != nil {
+		t.Fatal(err)
+	}
+	db, err := openStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var step atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := int(step.Add(1)) - 1
+		switch n % 3 {
+		case 1:
+			if r.URL.Path != fmt.Sprintf("/list/%d", n/3) {
+				t.Errorf("unexpected list %s", r.URL.Path)
+			}
+			fmt.Fprintf(w, "List:\nhttp://%s/file/%d", r.Host, n/3)
+		case 2:
+			if r.URL.Path != fmt.Sprintf("/file/%d", n/3) {
+				t.Errorf("unexpected file %s", r.URL.Path)
+			}
+			if n/3 == 3 {
+				http.NotFound(w, r)
+				return
+			}
+			if err := jpeg.Encode(w, image.NewRGBA(image.Rect(0, 0, 40, 40)), nil); err != nil {
+				t.Error(err)
+			}
+		default:
+			t.Error("list before heading")
+		}
+	}))
+	defer srv.Close()
+	old := web
+	defer func() { web = old }()
+	web = srv.Client()
+	var summary string
+	var photos, docs int
+	rpc := telegram.InvokeFunc(func(_ context.Context, in bin.Encoder, out bin.Decoder) error {
+		switch v := in.(type) {
+		case *tg.MessagesSendMessageRequest:
+			if _, ok := v.Peer.(*tg.InputPeerChannel); ok {
+				n := int(step.Add(1)) - 1
+				if n%3 != 0 || !v.NoWebpage || v.Message != fmt.Sprintf("#one #two Title %d & more\n\nSource", n/3) {
+					t.Errorf("heading %d: %q", n, v.Message)
+				}
+				var bold, underline, link bool
+				for _, entity := range v.Entities {
+					switch e := entity.(type) {
+					case *tg.MessageEntityBold:
+						bold = e.Offset == 10
+					case *tg.MessageEntityUnderline:
+						underline = e.Offset == 10
+					case *tg.MessageEntityTextURL:
+						link = e.URL == fmt.Sprintf("https://example.org/%d?a=1&b=2#post", n/3)
+					}
+				}
+				if !bold || !underline || !link {
+					t.Errorf("bad formatting: %+v", v.Entities)
+				}
+			}
+		case *tg.UploadSaveFilePartRequest:
+			out.(*tg.BoolBox).Bool = &tg.BoolTrue{}
+			return nil
+		case *tg.MessagesSendMediaRequest:
+			switch v.Media.(type) {
+			case *tg.InputMediaUploadedPhoto:
+				photos++
+				if !strings.HasPrefix(v.Message, "Source: "+srv.URL) {
+					t.Error(v.Message)
+				}
+			case *tg.InputMediaUploadedDocument:
+				docs++
+				if v.ReplyTo == nil || docs != photos {
+					t.Error("missing preview reply")
+				}
+			default:
+				t.Errorf("unexpected media %T", v.Media)
+			}
+		case *tg.MessagesEditMessageRequest:
+			summary = v.Message
+		default:
+			t.Fatalf("unexpected RPC %T", in)
+		}
+		out.(*tg.UpdatesBox).Updates = &tg.UpdateShortSentMessage{ID: 1}
+		return nil
+	})
+	b := bot{api: tg.NewClient(rpc), admin: 42, db: db, channel: &tg.InputPeerChannel{ChannelID: 123}, send: message.NewSender(tg.NewClient(rpc))}
+	b.queue.init()
+	var text strings.Builder
+	for i := 0; i < 12; i++ {
+		fmt.Fprintf(&text, "/s #one #two Title %d & more\n\n<a href=\"https://example.org/%d?a=1&b=2#post\">Source</a>\n/d %s/list/%d\n", i, i, srv.URL, i)
+	}
+	err = b.handle(t.Context(), tg.Entities{}, &tg.UpdateNewMessage{Message: &tg.Message{PeerID: &tg.PeerUser{UserID: 42}, Message: text.String()}})
+	if err != nil || len(b.queue.pending) != 1 {
+		t.Fatal("message rejected", err)
+	}
+	b.queue.pending[0].run(t.Context())
+	if step.Load() != 36 || !strings.Contains(summary, "All 12 batches complete") || !strings.Contains(summary, "11 successful · 1 failed") || photos != 11 || docs != 11 {
+		t.Fatal(step.Load(), summary)
 	}
 }

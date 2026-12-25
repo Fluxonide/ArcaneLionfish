@@ -13,8 +13,8 @@ import (
 	"github.com/gotd/td/tg"
 )
 
-const help = "Send URLs, a .txt list, or Telegram media.\n/send URL [caption]\n/dl LIST_URL\n/cancel · /stats · /settings\n/del FIRST_LINK LAST_LINK (admin)"
-const helpZH = "发送链接、.txt 文件或媒体。\n/send 链接 [说明]\n/dl 列表链接\n/cancel 取消 · /stats 统计 · /settings 设置\n/del 起始链接 结束链接（管理员）"
+const help = "Send URLs, a .txt list, or Telegram media.\n/s or /send TEXT or URL [caption]\n/d or /dl LIST_URL\n/cancel · /stats · /settings\n/del FIRST_LINK LAST_LINK (admin)"
+const helpZH = "发送链接、.txt 文件或媒体。\n/s 或 /send 文本或链接 [说明]\n/d 或 /dl 列表链接\n/cancel 取消 · /stats 统计 · /settings 设置\n/del 起始链接 结束链接（管理员）"
 
 type request struct {
 	peer                *tg.InputPeerUser
@@ -112,7 +112,7 @@ func (b *bot) handle(ctx context.Context, e tg.Entities, u *tg.UpdateNewMessage)
 			}
 			return reply(fmt.Sprintf("Delete request accepted for %d messages.", len(ids)))
 		default:
-			if cmd != "/send" && cmd != "/dl" && cmd != "/d" && !validURL(cmd) {
+			if cmd != "/s" && cmd != "/send" && cmd != "/dl" && cmd != "/d" && !validURL(cmd) {
 				return reply(r.tr(help, helpZH))
 			}
 		}
@@ -161,29 +161,35 @@ func deleteIDs(s string, channel int64) []int {
 	return ids
 }
 
-func (b *bot) process(ctx context.Context, r request) {
-	chat := b.send.To(r.peer)
-	status, _ := unpack.MessageID(chat.Text(ctx, r.tr("Processing…", "处理中…")))
-	update := func(s string) {
+func (b *bot) status(ctx context.Context, r request, header string) func(string) {
+	status, _ := unpack.MessageID(b.send.To(r.peer).NoWebpage().Text(ctx, header))
+	return func(s string) {
+		if ctx.Err() != nil {
+			return
+		}
 		if status > 0 {
-			if _, err := b.send.To(r.peer).Edit(status).Text(ctx, s); err == nil {
+			if _, err := b.send.To(r.peer).NoWebpage().Edit(status).Text(ctx, s); err == nil {
 				return
 			}
 		}
-		if ctx.Err() == nil {
-			_, _ = b.send.To(r.peer).Text(ctx, s)
-		}
+		_, _ = b.send.To(r.peer).NoWebpage().Text(ctx, s)
 	}
+}
+
+func (b *bot) batch(ctx context.Context, r request, header string) (int, int) {
+	start := time.Now()
+	edit := b.status(ctx, r, header)
+	update := func(s string) { edit(header + "\n" + s) }
 	items, err := b.items(ctx, r)
 	if err != nil {
 		update(r.tr("Invalid or unavailable list or URL.", "列表或链接无效。"))
-		return
+		return 0, 1
 	}
 	done := 0
 	last := time.Now()
 	for i, item := range items {
 		if ctx.Err() != nil {
-			return
+			return done, i - done
 		}
 		if time.Since(last) > 10*time.Second {
 			update(fmt.Sprintf(r.tr("Processing %d/%d", "处理中 %d/%d"), i+1, len(items)))
@@ -211,6 +217,7 @@ func (b *bot) process(ctx context.Context, r request) {
 		}
 	}
 	if ctx.Err() == nil {
-		update(fmt.Sprintf(r.tr("Published %d/%d · Failed %d", "已发布 %d/%d · 失败 %d"), done, len(items), len(items)-done))
+		update(fmt.Sprintf(r.tr("Published %d/%d · Failed %d", "已发布 %d/%d · 失败 %d"), done, len(items), len(items)-done) + " · " + time.Since(start).Round(time.Second).String())
 	}
+	return done, len(items) - done
 }

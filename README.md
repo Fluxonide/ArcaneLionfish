@@ -27,7 +27,8 @@ Alternatively run `docker compose up -d --build`. Compose uses a named volume fo
 | --- | --- |
 | One or more HTTP(S) links | Publish each original with its source link |
 | A .txt document or /dl LIST_URL | Process a whitespace-separated list of links |
-| /send URL optional caption | Publish a file with a plain-text caption |
+| /s TEXT or /send TEXT | Post a formatted channel heading with HTML links and no link preview (admin) |
+| /s URL optional caption or /send URL optional caption | Publish a file with a formatted caption (admin) |
 | Telegram photo or document, including videos | Forward the original message where Telegram permits forwarding |
 | /settings on or /settings off | Enable or disable image previews |
 | /settings en or /settings zh | Choose English or Chinese |
@@ -35,11 +36,24 @@ Alternatively run `docker compose up -d --build`. Compose uses a named volume fo
 | /cancel | Stop your current job and remove your pending jobs |
 | /del FIRST_LINK LAST_LINK | Admin only. Delete up to 100 messages inclusively using two ordered https://t.me/c/CHANNEL/ID links from the configured channel |
 
-You can put several /send and /dl commands on separate lines in one message. Lists are validated before publishing. A malformed URL rejects the list. Image previews include the source URL even if you supplied a caption. Avoid private or signed links that should stay out of the channel.
+Use /s and /d as aliases for /send and /dl. Put commands at the start of a line. Each heading is posted before its list is downloaded. The next pair waits for that list to finish, even if some files failed. Multiple lists get separate progress messages and a combined summary.
+
+```text
+/s #album First title
+
+<a href="https://example.org/first">Source</a>
+/d https://example.org/first.txt
+/s #album Second title
+
+<a href="https://example.org/second">Source</a>
+/d https://example.org/second.txt
+```
+
+Hosted lists can include surrounding text. Image previews include the source URL even if you supplied a caption. Avoid private or signed links that should stay out of the channel.
 
 ## Resource and hosting limits
 
-- Up to 32 waiting jobs, 500 items per request and 256 KiB per list. Queued jobs live in memory and are lost on restart.
+- Up to 32 waiting jobs, 500 items per list and 256 KiB per list. Queued jobs live in memory and are lost on restart.
 - One active file, two Telegram upload workers, up to three HTTP attempts with a 45-minute timeout each. Telegram flood waits pause the affected call. Progress updates are throttled to ten seconds.
 - Allow disk space in TMPDIR for the largest download, up to 2000 MiB. Use disk-backed storage. A memory-backed temporary directory counts against RAM. Linux releases the file on close or process exit.
 - JPEG, PNG and WebP previews are limited to 8 megapixels and 32 MiB of input. The JPEG fits within 1280 × 1280 and 1 MiB. Larger images and failed previews fall back to the original. GOMEMLIMIT is a soft Go runtime target.
