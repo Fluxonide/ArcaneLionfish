@@ -3,9 +3,7 @@ services:
     build: .
     restart: unless-stopped
     volumes:
-      - ./cache:/app/cache
-      - ./data:/app/data
-    env_file:
-      - .env
-    environment:
-      - NODE_ENV=production
+      - bot-data:/app/data
+    env_file: .env
+volumes:
+  bot-data:

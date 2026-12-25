@@ -4,9 +4,7 @@ node_modules/
 # Ignore log files
 *.log
 
-# Ignore environment-specific files
-
-# Ignore build output
+# Build output
 dist/
 build/
 
@@ -16,6 +14,7 @@ cache/
 tg.txt
 
 package-lock.json
-# pnpm-lock.yaml is kept for reproducible Docker builds
 .kiro
 .env
+
+/arcanelionfish
