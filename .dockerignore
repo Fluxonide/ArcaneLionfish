@@ -1,5 +1,8 @@
 **
 !go.mod
 !go.sum
-!*.go
+!main.go
+!internal/
+!internal/bot/
+!internal/bot/*.go
 !Dockerfile

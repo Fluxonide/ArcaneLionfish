@@ -3,7 +3,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends libvips-tools &
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
-COPY *.go ./
+COPY main.go ./
+COPY internal/ ./internal/
 RUN go test ./... && go build -trimpath -ldflags="-s -w" -o /bot .
 
 FROM debian:bookworm-slim
