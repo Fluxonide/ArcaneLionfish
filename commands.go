@@ -9,12 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gotd/td/telegram/message/unpack"
 	"github.com/gotd/td/tg"
 )
-
-const help = "Send URLs, a .txt list, or Telegram media.\n/s or /send TEXT or URL [caption]\n/d or /dl LIST_URL\n/cancel · /stats · /settings\n/del FIRST_LINK LAST_LINK (admin)"
-const helpZH = "发送链接、.txt 文件或媒体。\n/s 或 /send 文本或链接 [说明]\n/d 或 /dl 列表链接\n/cancel 取消 · /stats 统计 · /settings 设置\n/del 起始链接 结束链接（管理员）"
 
 type request struct {
 	peer                *tg.InputPeerUser
@@ -47,15 +43,9 @@ func (b *bot) handle(ctx context.Context, e tg.Entities, u *tg.UpdateNewMessage)
 	}
 	reply := func(s string) error { _, err := b.send.To(peer).Text(ctx, s); return err }
 	r := request{peer: peer, msg: m.ID, text: strings.TrimSpace(m.Message)}
-	if _, err := b.db.Exec("INSERT OR IGNORE INTO users(id) VALUES(?)", id); err != nil {
+	if _, err := b.preferences(&r, ""); err != nil {
 		return err
 	}
-	var total int
-	var lang string
-	if err := b.db.QueryRow("SELECT total,preview,lang FROM users WHERE id=?", id).Scan(&total, &r.preview, &lang); err != nil {
-		return err
-	}
-	r.zh = lang == "zh"
 	switch v := m.Media.(type) {
 	case *tg.MessageMediaPhoto:
 		r.mirror = true
@@ -77,27 +67,17 @@ func (b *bot) handle(ctx context.Context, e tg.Entities, u *tg.UpdateNewMessage)
 		cmd, args := split(r.text)
 		cmd, _, _ = strings.Cut(cmd, "@")
 		switch cmd {
-		case "/start", "/help":
-			return reply(r.tr(help, helpZH))
-		case "/stats":
-			return reply(fmt.Sprintf(r.tr("Published: %d", "已发布：%d"), total))
+		case "/start", "/help", "/stats":
+			return b.menu(ctx, r, strings.TrimPrefix(cmd, "/"), 0)
 		case "/settings":
 			switch args {
-			case "en", "zh":
-				if _, err := b.db.Exec("UPDATE users SET lang=? WHERE id=?", args, id); err != nil {
-					return err
-				}
-				r.zh = args == "zh"
-			case "on", "off":
-				r.preview = args == "on"
-				if _, err := b.db.Exec("UPDATE users SET preview=? WHERE id=?", r.preview, id); err != nil {
-					return err
-				}
+			case "on", "off", "en", "zh":
+			default:
+				args = "settings"
 			}
-			return reply(fmt.Sprintf(r.tr("Image previews: %t", "图片预览：%t"), r.preview) + "\n/settings on | off\n/settings en | zh")
+			return b.menu(ctx, r, args, 0)
 		case "/cancel":
-			b.queue.stop(id)
-			return reply(r.tr("Your queue was cleared.", "已取消队列。"))
+			return b.menu(ctx, r, "stop", 0)
 		case "/del":
 			if id != b.admin {
 				return reply("Admin only")
@@ -113,7 +93,7 @@ func (b *bot) handle(ctx context.Context, e tg.Entities, u *tg.UpdateNewMessage)
 			return reply(fmt.Sprintf("Delete request accepted for %d messages.", len(ids)))
 		default:
 			if cmd != "/s" && cmd != "/send" && cmd != "/dl" && cmd != "/d" && !validURL(cmd) {
-				return reply(r.tr(help, helpZH))
+				return b.menu(ctx, r, "help", 0)
 			}
 		}
 	}
@@ -161,63 +141,49 @@ func deleteIDs(s string, channel int64) []int {
 	return ids
 }
 
-func (b *bot) status(ctx context.Context, r request, header string) func(string) {
-	status, _ := unpack.MessageID(b.send.To(r.peer).NoWebpage().Text(ctx, header))
-	return func(s string) {
-		if ctx.Err() != nil {
-			return
-		}
-		if status > 0 {
-			if _, err := b.send.To(r.peer).NoWebpage().Edit(status).Text(ctx, s); err == nil {
-				return
-			}
-		}
-		_, _ = b.send.To(r.peer).NoWebpage().Text(ctx, s)
-	}
-}
-
-func (b *bot) batch(ctx context.Context, r request, header string) (int, int) {
-	start := time.Now()
-	edit := b.status(ctx, r, header)
-	update := func(s string) { edit(header + "\n" + s) }
+func (b *bot) batch(ctx context.Context, r request, header, source string, p *progress) (int, int) {
+	v := progressView{header: header, source: source, start: time.Now()}
+	p.set(v)
+	p.render(false, 0)
 	items, err := b.items(ctx, r)
 	if err != nil {
-		update(r.tr("Invalid or unavailable list or URL.", "列表或链接无效。"))
+		v.summary = r.tr("Invalid or unavailable list or URL.", "列表或链接无效。")
+		p.set(v)
 		return 0, 1
 	}
-	done := 0
-	last := time.Now()
+	v.total = len(items)
 	for i, item := range items {
 		if ctx.Err() != nil {
-			return done, i - done
+			break
 		}
-		if time.Since(last) > 10*time.Second {
-			update(fmt.Sprintf(r.tr("Processing %d/%d", "处理中 %d/%d"), i+1, len(items)))
-			last = time.Now()
+		report := func(phase string, n int64) {
+			v.phase, v.bytes = phase, n
+			p.set(v)
+		}
+		if r.mirror {
+			report("mirror", 0)
+		} else {
+			report("↓", 0)
+		}
+		if i == 0 {
+			p.render(false, 0)
 		}
 		if r.mirror {
 			_, err = b.send.To(b.channel).ForwardIDs(r.peer, r.msg).Send(ctx)
 		} else {
-			report := func(phase string, n int64) {
-				if time.Since(last) < 10*time.Second {
-					return
-				}
-				update(fmt.Sprintf("%d/%d · %s %.1f MiB", i+1, len(items), phase, float64(n)/(1<<20)))
-				last = time.Now()
-			}
 			err = b.transfer(ctx, item, r.preview, report)
 		}
 		if err != nil {
+			if ctx.Err() != nil {
+				break
+			}
 			log.Printf("item %d failed (%T)", i+1, err)
-			continue
-		}
-		done++
-		if _, err = b.db.Exec("UPDATE users SET total=total+1 WHERE id=?", r.peer.UserID); err != nil {
+			v.failed++
+		} else if _, err = b.db.Exec("UPDATE users SET total=total+1 WHERE id=?", r.peer.UserID); err != nil {
 			log.Print(err)
 		}
+		v.finished++
+		p.set(v)
 	}
-	if ctx.Err() == nil {
-		update(fmt.Sprintf(r.tr("Published %d/%d · Failed %d", "已发布 %d/%d · 失败 %d"), done, len(items), len(items)-done) + " · " + time.Since(start).Round(time.Second).String())
-	}
-	return done, len(items) - done
+	return v.finished - v.failed, v.failed
 }

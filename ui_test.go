@@ -1,0 +1,138 @@
+package main
+
+import (
+	"context"
+	"github.com/gotd/td/bin"
+	"github.com/gotd/td/telegram"
+	"github.com/gotd/td/telegram/message"
+	"github.com/gotd/td/tg"
+	"os"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestMenuAndProgress(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := os.Mkdir("data", 0700); err != nil {
+		t.Fatal(err)
+	}
+	db, err := openStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var body string
+	var markup tg.ReplyMarkupClass
+	var answered int
+	timerEdit := make(chan string, 1)
+	api := tg.NewClient(telegram.InvokeFunc(func(_ context.Context, in bin.Encoder, out bin.Decoder) error {
+		switch v := in.(type) {
+		case *tg.MessagesSendMessageRequest:
+			body, markup = v.Message, v.ReplyMarkup
+		case *tg.MessagesEditMessageRequest:
+			if v.ID != 81 {
+				t.Fatalf("edited %d", v.ID)
+			}
+			body, markup = v.Message, v.ReplyMarkup
+			if strings.Contains(v.Message, "11%") {
+				select {
+				case timerEdit <- v.Message:
+				default:
+				}
+			}
+		case *tg.MessagesSetBotCallbackAnswerRequest:
+			answered++
+			out.(*tg.BoolBox).Bool = &tg.BoolTrue{}
+			return nil
+		default:
+			t.Fatalf("unknown request %T", in)
+		}
+		out.(*tg.UpdatesBox).Updates = &tg.UpdateShortSentMessage{ID: 81}
+		return nil
+	}))
+	b := bot{admin: 42, db: db, api: api, send: message.NewSender(api)}
+	b.queue.init()
+	ctx := t.Context()
+	peer := &tg.PeerUser{UserID: 42}
+	if err := b.handle(ctx, tg.Entities{}, &tg.UpdateNewMessage{Message: &tg.Message{PeerID: peer, Message: "/start"}}); err != nil {
+		t.Fatal(err)
+	}
+	click := func(action string) {
+		t.Helper()
+		for _, row := range markup.(*tg.ReplyInlineMarkup).Rows {
+			for _, key := range row.Buttons {
+				if cb, ok := key.(*tg.KeyboardButtonCallback); ok && string(cb.Data) == action {
+					if err := b.callback(ctx, tg.Entities{}, &tg.UpdateBotCallbackQuery{Peer: peer, UserID: 42, MsgID: 81, Data: cb.Data}); err != nil {
+						t.Fatal(err)
+					}
+					return
+				}
+			}
+		}
+		t.Fatalf("button %q missing from %s", action, body)
+	}
+	click("help")
+	if !strings.Contains(body, "/s Title") {
+		t.Fatal(body)
+	}
+	click("home")
+	click("settings")
+	click("off")
+	click("zh")
+	if !strings.Contains(body, "设置") {
+		t.Fatal(body)
+	}
+	click("en")
+	click("home")
+	r := request{peer: &tg.InputPeerUser{UserID: 42}, msg: 55}
+	if _, err := b.preferences(&r, ""); err != nil || r.preview || r.zh {
+		t.Fatal(err, r)
+	}
+	b.queue.add(job{user: 42})
+	b.queue.add(job{user: 43})
+	click("stats")
+	click("confirm")
+	if len(b.queue.pending) != 2 {
+		t.Fatal("cancelled before confirmation")
+	}
+	click("stop")
+	if len(b.queue.pending) != 1 || b.queue.pending[0].user != 43 || answered != 10 {
+		t.Fatal("cancellation or acknowledgment failed", answered)
+	}
+	url := "https://example.org/list"
+	p := b.newProgress(ctx, r)
+	v := progressView{header: "Batch 1/12\nTitle", source: url, start: time.Now(), total: 42, finished: 3}
+	p.set(v)
+	p.render(false, 0)
+	keys := markup.(*tg.ReplyInlineMarkup).Rows[0].Buttons
+	if keys[0].(*tg.KeyboardButtonURL).URL != url || strings.Contains(body, url) || !strings.Contains(body, "7%") || string(keys[2].(*tg.KeyboardButtonCallback).Data) != "live:55" {
+		t.Fatal(body, keys)
+	}
+	v.finished = 4
+	v.phase = "↑"
+	p.set(v)
+	click("refresh")
+	if !strings.Contains(body, "9%") || !strings.Contains(body, "Uploading") {
+		t.Fatal(body)
+	}
+	v.finished = 5
+	p.set(v)
+	click("refresh")
+	if strings.Contains(body, "11%") {
+		t.Fatal("repeated refresh bypassed cooldown")
+	}
+	select {
+	case text := <-timerEdit:
+		if !strings.Contains(text, "File 6 of 42") {
+			t.Fatal(text)
+		}
+	case <-time.After(8 * time.Second):
+		t.Fatal("timer did not refresh progress")
+	}
+	p.finish("Batch 1/12", bar(42, 42))
+	if !strings.Contains(body, "100%") {
+		t.Fatal(body)
+	}
+	click("open_stats")
+}

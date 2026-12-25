@@ -12,6 +12,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -260,7 +261,8 @@ func TestPairedBatches(t *testing.T) {
 	defer func() { web = old }()
 	web = srv.Client()
 	var summary string
-	var photos, docs int
+	var photos, docs, privateMessages int
+	var mu sync.Mutex
 	uploads := map[int64]map[int][]byte{}
 	assembled := func(file tg.InputFileClass) []byte {
 		f := file.(*tg.InputFile)
@@ -272,8 +274,13 @@ func TestPairedBatches(t *testing.T) {
 		return data
 	}
 	rpc := telegram.InvokeFunc(func(_ context.Context, in bin.Encoder, out bin.Decoder) error {
+		mu.Lock()
+		defer mu.Unlock()
 		switch v := in.(type) {
 		case *tg.MessagesSendMessageRequest:
+			if _, ok := v.Peer.(*tg.InputPeerUser); ok {
+				privateMessages++
+			}
 			if _, ok := v.Peer.(*tg.InputPeerChannel); ok {
 				n := int(step.Add(1)) - 1
 				if n%3 != 0 || !v.NoWebpage || v.Message != fmt.Sprintf("#one #two Title %d & more\n\nSource", n/3) {
@@ -343,6 +350,9 @@ func TestPairedBatches(t *testing.T) {
 		t.Fatal("message rejected", err)
 	}
 	b.queue.pending[0].run(t.Context())
+	if privateMessages != 1 {
+		t.Fatalf("expected one live message, got %d", privateMessages)
+	}
 	if step.Load() != 36 || !strings.Contains(summary, "All 12 batches complete") || !strings.Contains(summary, "11 successful · 1 failed") || photos != 11 || docs != 11 {
 		t.Fatal(step.Load(), summary)
 	}

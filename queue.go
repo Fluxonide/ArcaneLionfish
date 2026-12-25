@@ -76,3 +76,15 @@ func (q *jobQueue) work(ctx context.Context) error {
 	}
 	return ctx.Err()
 }
+
+func (q *jobQueue) snapshot(user int64) (bool, int) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	pending := 0
+	for _, j := range q.pending {
+		if j.user == user {
+			pending++
+		}
+	}
+	return q.active == user, pending
+}

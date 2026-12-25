@@ -13,46 +13,30 @@ import (
 	"runtime/debug"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
-	"github.com/gotd/td/bin"
 	"github.com/gotd/td/session"
 	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/telegram/message"
 	"github.com/gotd/td/tg"
-	"github.com/gotd/td/tgerr"
 	"github.com/joho/godotenv"
 	_ "github.com/mattn/go-sqlite3"
 )
 
 type bot struct {
+	limits     telegramLimits
+	current    atomic.Pointer[progress]
 	replyDelay time.Duration
-	client  *telegram.Client
-	api     *tg.Client
-	send    *message.Sender
-	channel *tg.InputPeerChannel
-	admin   int64
-	allowed map[int64]bool
-	db      *sql.DB
-	queue   jobQueue
-}
-
-func flood(next tg.Invoker) telegram.InvokeFunc {
-	return func(ctx context.Context, in bin.Encoder, out bin.Decoder) error {
-		for {
-			err := next.Invoke(ctx, in, out)
-			if d, ok := tgerr.AsFloodWait(err); ok {
-				select {
-				case <-time.After(d + time.Second):
-					continue
-				case <-ctx.Done():
-					return ctx.Err()
-				}
-			}
-			return err
-		}
-	}
+	client     *telegram.Client
+	api        *tg.Client
+	send       *message.Sender
+	channel    *tg.InputPeerChannel
+	admin      int64
+	allowed    map[int64]bool
+	db         *sql.DB
+	queue      jobQueue
 }
 
 func number(key, s string) int64 {
@@ -117,7 +101,7 @@ func run() error {
 	b.queue.init()
 	b.client = telegram.NewClient(int(id), hash, telegram.Options{
 		SessionStorage: &session.FileStorage{Path: "data/go-session.json"},
-		UpdateHandler:  dispatch, Middlewares: []telegram.Middleware{telegram.MiddlewareFunc(flood)},
+		UpdateHandler:  dispatch, Middlewares: []telegram.Middleware{telegram.MiddlewareFunc(b.limits.wrap)},
 	})
 	b.api = b.client.API()
 	b.send = message.NewSender(b.api)
@@ -126,6 +110,14 @@ func run() error {
 		select {
 		case <-ready:
 			return b.handle(c, e, u)
+		default:
+			return nil
+		}
+	})
+	dispatch.OnBotCallbackQuery(func(c context.Context, e tg.Entities, q *tg.UpdateBotCallbackQuery) error {
+		select {
+		case <-ready:
+			return b.callback(c, e, q)
 		default:
 			return nil
 		}
