@@ -20,6 +20,16 @@ import (
 const ListLimit = 256 << 10
 const fileLimit = 2000 << 20
 
+type transientDownload struct{ error }
+
+func (e transientDownload) Unwrap() error { return e.error }
+
+// Retryable reports failures that occurred before any Telegram publication.
+func Retryable(err error) bool {
+	var transient transientDownload
+	return errors.As(err, &transient)
+}
+
 var tooLarge = errors.New("file exceeds limit")
 
 // Check the actual dial destination, including redirects and DNS changes.
@@ -116,6 +126,9 @@ func (b *Service) fetchProgress(ctx context.Context, raw string, f *os.File, lim
 		if res.StatusCode != 200 {
 			res.Body.Close()
 			last = fmt.Errorf("HTTP %d", res.StatusCode)
+			if res.StatusCode == 408 || res.StatusCode == 429 || res.StatusCode >= 500 {
+				last = transientDownload{last}
+			}
 			if res.StatusCode < 500 && res.StatusCode != 429 {
 				break
 			}
@@ -146,6 +159,10 @@ func (b *Service) fetchProgress(ctx context.Context, raw string, f *os.File, lim
 		}
 		_, err = f.Seek(0, 0)
 		return name, err
+	}
+	var network net.Error
+	if errors.As(last, &network) || errors.Is(last, io.ErrUnexpectedEOF) || errors.Is(last, syscall.ECONNRESET) {
+		return "", transientDownload{last}
 	}
 	return "", last
 }

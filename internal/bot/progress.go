@@ -43,6 +43,7 @@ func counts(r request, done, failed int) string {
 // A single worker owns one live message. Timer ticks and button presses
 // read a snapshot without blocking the transfer on a Telegram edit.
 type progress struct {
+	recovered   int
 	failures    strings.Builder // Written only by the transfer worker.
 	b           *bot
 	r           request
@@ -60,6 +61,7 @@ type progress struct {
 type progressView struct {
 	header, source, phase, summary string
 	start                          time.Time
+	retrying                       bool
 	total, finished, failed        int
 	bytes                          int64
 }
@@ -73,6 +75,8 @@ func (v progressView) text(r request) string {
 	}
 	phase := r.tr("Downloading", "下载中")
 	switch v.phase {
+	case "waiting":
+		phase = r.tr("Waiting to retry", "等待重试")
 	case "↑":
 		phase = r.tr("Uploading", "上传中")
 	case "mirror":
@@ -88,6 +92,9 @@ func (v progressView) text(r request) string {
 	elapsed := time.Since(v.start)
 	detail := fmt.Sprintf(r.tr("File %d of %d  ·  %s", "文件 %d / %d  ·  %s"), min(v.finished+1, v.total), v.total, phase)
 	footer := counts(r, v.finished-v.failed, v.failed)
+	if v.retrying && v.phase != "waiting" {
+		detail = r.tr("Retry · ", "重试 · ") + detail
+	}
 	if v.finished > 0 {
 		eta := elapsed / time.Duration(v.finished) * time.Duration(v.total-v.finished)
 		footer += fmt.Sprintf(r.tr(" · ~%s left", " · 剩余约 %s"), eta.Round(time.Second))
@@ -131,6 +138,9 @@ func (p *progress) finish(header, summary string) {
 	if p.ctx.Err() != nil {
 		header = p.r.tr("Cancelled", "已取消")
 		summary = counts(p.r, p.view.finished-p.view.failed, p.view.failed)
+	}
+	if p.recovered > 0 {
+		summary += fmt.Sprintf(p.r.tr("\nRecovered %d via auto-retry", "自动重试成功 %d 个"), p.recovered)
 	}
 	details := p.failures.String()
 	overflow := len(details) > 0 && len(header)+len(summary)+len(details) > 3900

@@ -154,10 +154,7 @@ func (b *bot) batch(ctx context.Context, r request, header, source string, p *pr
 	v.total = len(items)
 	log.Printf("INFO  %s started · %d files", label, v.total)
 	lastLog := time.Now()
-	for i, item := range items {
-		if ctx.Err() != nil {
-			break
-		}
+	send := func(i int) error {
 		report := func(phase string, n int64) {
 			v.phase, v.bytes = phase, n
 			p.set(v)
@@ -167,13 +164,39 @@ func (b *bot) batch(ctx context.Context, r request, header, source string, p *pr
 		} else {
 			report("↓", 0)
 		}
-		if i == 0 {
+		if i == 0 && !v.retrying {
 			p.render(false, 0)
 		}
 		if r.mirror {
-			_, err = b.send.To(b.channel).ForwardIDs(r.peer, r.msg).Send(ctx)
-		} else {
-			err = b.files.Upload(ctx, item, r.preview, report)
+			_, err := b.send.To(b.channel).ForwardIDs(r.peer, r.msg).Send(ctx)
+			return err
+		}
+		return b.files.Upload(ctx, items[i], r.preview, report)
+	}
+	for i, item := range items {
+		if ctx.Err() != nil {
+			break
+		}
+		err := send(i)
+		if transfer.Retryable(err) && ctx.Err() == nil {
+			log.Printf("WARN  %s · retrying file %d/%d · %s", label, i+1, v.total, failureReason(err))
+			v.retrying = true
+			v.phase, v.bytes = "waiting", 0
+			p.set(v)
+			p.render(false, 0)
+			select {
+			case <-ctx.Done():
+			case <-time.After(5 * time.Second):
+			}
+			if ctx.Err() != nil {
+				break
+			}
+			err = send(i)
+			v.retrying = false
+			if err == nil {
+				p.recovered++
+				log.Printf("INFO  %s · file %d/%d recovered", label, i+1, v.total)
+			}
 		}
 		if err != nil {
 			if ctx.Err() != nil {

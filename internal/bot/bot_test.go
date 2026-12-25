@@ -70,7 +70,15 @@ func TestPairedBatches(t *testing.T) {
 		t.Fatal(err)
 	}
 	var step atomic.Int32
+	var timedOut atomic.Bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/after-retry" {
+			if step.Load() != 15 {
+				t.Error("next file requested before retry completed")
+			}
+			_, _ = w.Write(original.Bytes())
+			return
+		}
 		n := int(step.Add(1)) - 1
 		switch n % 3 {
 		case 1:
@@ -78,9 +86,17 @@ func TestPairedBatches(t *testing.T) {
 				t.Errorf("unexpected list %s", r.URL.Path)
 			}
 			fmt.Fprintf(w, "List:\nhttp://%s/file/%d", r.Host, n/3)
+			if n/3 == 4 {
+				fmt.Fprintf(w, "\nhttp://%s/after-retry", r.Host)
+			}
 		case 2:
 			if r.URL.Path != fmt.Sprintf("/file/%d", n/3) {
 				t.Errorf("unexpected file %s", r.URL.Path)
+			}
+			if n/3 == 4 && !timedOut.Swap(true) {
+				step.Add(-1)
+				w.WriteHeader(http.StatusRequestTimeout)
+				return
 			}
 			if n/3 == 3 {
 				http.NotFound(w, r)
@@ -194,7 +210,12 @@ func TestPairedBatches(t *testing.T) {
 	if privateMessages != 1 {
 		t.Fatalf("expected one live message, got %d", privateMessages)
 	}
-	if step.Load() != 36 || !strings.Contains(summary, "All 12 batches complete") || !strings.Contains(summary, "11 successful · 1 failed") || photos != 11 || docs != 11 {
+	for _, detail := range []string{"Recovered 1 via auto-retry", "Batch 4/12 · file 1/1", "HTTP 404", srv.URL + "/file/3"} {
+		if !strings.Contains(summary, detail) {
+			t.Fatalf("missing %q in %s", detail, summary)
+		}
+	}
+	if step.Load() != 36 || !strings.Contains(summary, "All 12 batches complete") || !strings.Contains(summary, "12 successful · 1 failed") || photos != 12 || docs != 12 {
 		t.Fatal(step.Load(), summary)
 	}
 }
