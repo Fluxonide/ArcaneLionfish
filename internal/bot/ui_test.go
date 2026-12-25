@@ -59,8 +59,14 @@ func TestMenuAndProgress(t *testing.T) {
 	b.queue = queue.New()
 	ctx := t.Context()
 	peer := &tg.PeerUser{UserID: 42}
+	prevVersion := Version
+	Version = "v1.0.0-rc.1"
+	defer func() { Version = prevVersion }()
 	if err := b.handle(ctx, tg.Entities{}, &tg.UpdateNewMessage{Message: &tg.Message{PeerID: peer, Message: "/start"}}); err != nil {
 		t.Fatal(err)
+	}
+	if !strings.Contains(body, "v1.0.0-rc.1") || strings.Contains(body, "Ready") {
+		t.Fatalf("unexpected start message: %s", body)
 	}
 	click := func(action string) {
 		t.Helper()
