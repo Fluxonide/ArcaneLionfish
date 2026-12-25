@@ -1,0 +1,9 @@
+services:
+  bot:
+    image: ${BOT_IMAGE:?Set BOT_IMAGE to the published image and tag}
+    env_file: .env
+    restart: unless-stopped
+    volumes:
+      - bot-data:/app/data
+volumes:
+  bot-data:
