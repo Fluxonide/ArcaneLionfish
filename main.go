@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"runtime"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"syscall"
@@ -60,7 +62,26 @@ func number(key, s string) int64 {
 }
 
 func main() {
-	_ = godotenv.Load()
+	// Go reads runtime settings before main. Apply local .env defaults here.
+	_, memSet := os.LookupEnv("GOMEMLIMIT")
+	_, cpuSet := os.LookupEnv("GOMAXPROCS")
+	if err := godotenv.Load(); err != nil && !os.IsNotExist(err) {
+		log.Fatal("Cannot read .env. Check file permissions and syntax.")
+	}
+	if v := os.Getenv("GOMEMLIMIT"); !memSet && v != "" {
+		mib, ok := strings.CutSuffix(v, "MiB")
+		if !ok {
+			log.Fatal("Use MiB for GOMEMLIMIT in .env")
+		}
+		n := number("GOMEMLIMIT", mib)
+		if n > 1<<43-1 {
+			log.Fatal("GOMEMLIMIT too large")
+		}
+		debug.SetMemoryLimit(n << 20)
+	}
+	if v := os.Getenv("GOMAXPROCS"); !cpuSet && v != "" {
+		runtime.GOMAXPROCS(int(number("GOMAXPROCS", v)))
+	}
 	if err := run(); err != nil && !errors.Is(err, context.Canceled) {
 		log.Fatal(err)
 	}
