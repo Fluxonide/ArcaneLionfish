@@ -93,16 +93,30 @@ func TestCommands(t *testing.T) {
 }
 
 func TestPreview(t *testing.T) {
-	var buf bytes.Buffer
-	if err := jpeg.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 1500, 300)), nil); err != nil {
+	f, err := temporary()
+	if err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := jpeg.DecodeConfig(bytes.NewReader(preview(bytes.NewReader(buf.Bytes()))))
-	if err != nil || cfg.Width != 1280 || cfg.Height != 256 {
-		t.Fatal(cfg, err)
+	defer f.Close()
+	if err = jpeg.Encode(f, image.NewGray(image.Rect(0, 0, 6000, 4002)), nil); err != nil {
+		t.Fatal(err)
 	}
-	if preview(bytes.NewReader([]byte("bad"))) != nil {
-		t.Error("invalid image")
+	if err = f.Truncate(33 << 20); err != nil {
+		t.Fatal(err)
+	}
+	if !imageFile(f) {
+		t.Fatal("JPEG not detected")
+	}
+	for _, size := range []int{1280, 1024} {
+		data, err := preview(t.Context(), f, size)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := jpeg.DecodeConfig(bytes.NewReader(data))
+		if err != nil || cfg.Width != size || cfg.Height != int(float64(size)*4002/6000+0.5) || len(data) > 1_000_000 {
+			t.Fatal(cfg, len(data), err)
+		}
+		t.Logf("6000x4002 => %dx%d, %d bytes", cfg.Width, cfg.Height, len(data))
 	}
 }
 
@@ -213,6 +227,10 @@ func TestPairedBatches(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
+	var original bytes.Buffer
+	if err := jpeg.Encode(&original, image.NewGray(image.Rect(0, 0, 4800, 3200)), nil); err != nil {
+		t.Fatal(err)
+	}
 	var step atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		n := int(step.Add(1)) - 1
@@ -230,7 +248,7 @@ func TestPairedBatches(t *testing.T) {
 				http.NotFound(w, r)
 				return
 			}
-			if err := jpeg.Encode(w, image.NewRGBA(image.Rect(0, 0, 40, 40)), nil); err != nil {
+			if _, err := w.Write(original.Bytes()); err != nil {
 				t.Error(err)
 			}
 		default:
@@ -243,6 +261,16 @@ func TestPairedBatches(t *testing.T) {
 	web = srv.Client()
 	var summary string
 	var photos, docs int
+	uploads := map[int64]map[int][]byte{}
+	assembled := func(file tg.InputFileClass) []byte {
+		f := file.(*tg.InputFile)
+		var data []byte
+		for i := 0; i < f.Parts; i++ {
+			data = append(data, uploads[f.ID][i]...)
+		}
+		delete(uploads, f.ID)
+		return data
+	}
 	rpc := telegram.InvokeFunc(func(_ context.Context, in bin.Encoder, out bin.Decoder) error {
 		switch v := in.(type) {
 		case *tg.MessagesSendMessageRequest:
@@ -267,18 +295,30 @@ func TestPairedBatches(t *testing.T) {
 				}
 			}
 		case *tg.UploadSaveFilePartRequest:
+			if uploads[v.FileID] == nil {
+				uploads[v.FileID] = map[int][]byte{}
+			}
+			uploads[v.FileID][v.FilePart] = bytes.Clone(v.Bytes)
 			out.(*tg.BoolBox).Bool = &tg.BoolTrue{}
 			return nil
 		case *tg.MessagesSendMediaRequest:
-			switch v.Media.(type) {
+			switch media := v.Media.(type) {
 			case *tg.InputMediaUploadedPhoto:
 				photos++
+				data := assembled(media.File)
+				cfg, err := jpeg.DecodeConfig(bytes.NewReader(data))
+				if err != nil || cfg.Width != 1280 || cfg.Height != 853 || len(data) >= original.Len() {
+					t.Errorf("expected compressed photo first: %v %v", cfg, err)
+				}
 				if !strings.HasPrefix(v.Message, "Source: "+srv.URL) {
 					t.Error(v.Message)
 				}
 			case *tg.InputMediaUploadedDocument:
 				docs++
-				if v.ReplyTo == nil || docs != photos {
+				if !bytes.Equal(assembled(media.File), original.Bytes()) {
+					t.Error("document differs from original")
+				}
+				if reply, ok := v.ReplyTo.(*tg.InputReplyToMessage); !ok || reply.ReplyToMsgID != 1 || !media.ForceFile || docs != photos {
 					t.Error("missing preview reply")
 				}
 			default:
