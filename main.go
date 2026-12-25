@@ -28,6 +28,7 @@ import (
 
 type bot struct {
 	client  *telegram.Client
+	api     *tg.Client
 	send    *message.Sender
 	channel *tg.InputPeerChannel
 	admin   int64
@@ -117,7 +118,8 @@ func run() error {
 		SessionStorage: &session.FileStorage{Path: "data/go-session.json"},
 		UpdateHandler:  dispatch, Middlewares: []telegram.Middleware{telegram.MiddlewareFunc(flood)},
 	})
-	b.send = message.NewSender(b.client.API())
+	b.api = b.client.API()
+	b.send = message.NewSender(b.api)
 	ready := make(chan struct{})
 	dispatch.OnNewMessage(func(c context.Context, e tg.Entities, u *tg.UpdateNewMessage) error {
 		select {
