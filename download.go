@@ -94,6 +94,16 @@ func fetchProgress(ctx context.Context, raw string, f *os.File, limit int64, rep
 		if err != nil {
 			return "", err
 		}
+		origin := req.URL.Scheme + "://" + req.URL.Host
+		req.Header.Set("Referer", origin+"/")
+		req.Header.Set("Accept-Language", "en-US,en;q=0.9")
+		req.Header.Set("Cache-Control", "no-cache")
+		if limit == listLimit {
+			req.Header.Set("Accept", "text/plain,text/html,*/*")
+		} else {
+			req.Header.Set("Accept", "image/*,video/*,*/*")
+			req.Header.Set("Origin", origin)
+		}
 		res, err := web.Do(req)
 		if err != nil {
 			last = err
