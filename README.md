@@ -4,7 +4,7 @@ A private Telegram uploader written in Go. It uses gotd/td over MTProto, one FIF
 
 ## Run on Linux
 
-Use Go 1.24 or newer, a C compiler and CGO for SQLite. If you already have a .env file, keep it. Otherwise copy .env.example to .env and fill in the credentials.
+Use Go 1.24 or newer, a C compiler, CGO for SQLite and the libvips CLI for previews. Install `libvips-tools` on Debian/Ubuntu or `libvips` on Arch. Docker includes the CLI. If you already have a .env file, keep it. Otherwise copy .env.example to .env and fill in the credentials.
 
 - Set API_ID and API_HASH from my.telegram.org and BOT_TOKEN from BotFather.
 - Set ADMIN_ID to your user ID and LOG_CHANNEL_ID to the numeric channel ID, including the -100 prefix if present. Give the bot permission to post and, for /del, delete messages.

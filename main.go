@@ -27,6 +27,7 @@ import (
 )
 
 type bot struct {
+	replyDelay time.Duration
 	client  *telegram.Client
 	api     *tg.Client
 	send    *message.Sender
@@ -96,7 +97,7 @@ func run() error {
 	if hash == "" || token == "" {
 		return errors.New("API_HASH and BOT_TOKEN required")
 	}
-	b := &bot{admin: number("ADMIN_ID", os.Getenv("ADMIN_ID")), allowed: map[int64]bool{}}
+	b := &bot{replyDelay: 3 * time.Second, admin: number("ADMIN_ID", os.Getenv("ADMIN_ID")), allowed: map[int64]bool{}}
 	for _, s := range strings.Split(os.Getenv("ALLOWED_USERS"), ",") {
 		if strings.TrimSpace(s) != "" {
 			b.allowed[number("ALLOWED_USERS", s)] = true
