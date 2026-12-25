@@ -1,80 +1,52 @@
-# <p align="center">🐱 ArcaneLionfish</p>
+# ArcaneLionfish
 
-<p align="center"> 简体中文 · <a href="./README_en.md">English</a></p>
+A private Telegram uploader written in Go. It uses gotd/td over MTProto, one FIFO transfer worker and SQLite. It forwards existing Telegram media directly and streams HTTP downloads to temporary disk before uploading the original as a document.
 
-<p align="center">一个 Node.js Telegram 机器人，可以下载文件（直接上传或通过 URL）并转存到 Telegram 日志频道。</p>
+## Run on Linux
 
----
+Use Go 1.24 or newer, a C compiler and CGO for SQLite. If you already have a .env file, keep it. Otherwise copy .env.example to .env and fill in the credentials.
 
-## 特性
+- Set API_ID and API_HASH from my.telegram.org and BOT_TOKEN from BotFather.
+- Set ADMIN_ID to your user ID and LOG_CHANNEL_ID to the numeric channel ID, including the -100 prefix if present. Give the bot permission to post and, for /del, delete messages.
+- ALLOWED_USERS accepts comma-separated user IDs. An empty value allows only the administrator.
+- PORT enables readiness checks at / and /health. The Docker image defaults to port 10000.
 
-- [x] 支持音频、视频、文件、贴纸
+Stop any previous instance before starting the bot. Run one replica.
 
-- [x] 支持通过 URL（单个链接或 .txt 文件中的链接列表）下载并转存
-
-- [x] 将所有文件转存到 Telegram 日志频道
-
-- [x] 批量下载，支持并发、进度跟踪与自动重试
-
-- [x] 全局 flood gate，遵守 Telegram 限速
-
-- [x] 多语言支持，可添加翻译文件，自动识别
-
-- [x] 支持私聊中使用
-
-- [ ] 支持群组中调用
-
-## 部署
-
-### 一键部署
-
-[![Deploy on Railway](https://railway.app/button.svg)](https://railway.app/template/new)
-
-[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy)
-
-详细部署指南请查看 [DEPLOY.md](DEPLOY.md)
-
-### 本地部署
-
-- Clone 此仓库到本地 / 服务器
-
-- 配置 .env 文件（参照下方说明）
-
-- 运行以下命令（需有 Node.js 环境）：
-
-```Bash
-# 需要先安装 pnpm
-pnpm install && pnpm start
+```sh
+go test ./...
+go build -ldflags="-s -w" -o arcanelionfish .
+GOMEMLIMIT=256MiB GOMAXPROCS=1 ./arcanelionfish
 ```
 
-## 环境变量
+Alternatively run `docker compose up -d --build`. Compose uses a named volume for /app/data. Native runs store settings, counts and the Telegram session in ./data. Keep these files private. Set Go runtime variables in the shell or container environment before startup.
 
-- `BOT_TOKEN`: 从 BotFather 获得的 Bot token。
+## Private chat commands
 
-- `API_ID`: 从 my.telegram.org 获得的 API ID。
+| Input | Result |
+| --- | --- |
+| One or more HTTP(S) links | Publish each original with its source link |
+| A .txt document or /dl LIST_URL | Process a whitespace-separated list of links |
+| /send URL optional caption | Publish a file with a plain-text caption |
+| Telegram photo or document, including videos | Forward the original message where Telegram permits forwarding |
+| /settings on or /settings off | Enable or disable image previews |
+| /settings en or /settings zh | Choose English or Chinese |
+| /stats | Show your successful publication count |
+| /cancel | Stop your current job and remove your pending jobs |
+| /del FIRST_LINK LAST_LINK | Admin only. Delete up to 100 messages inclusively using two ordered https://t.me/c/CHANNEL/ID links from the configured channel |
 
-- `API_HASH`: 从 my.telegram.org 获得的 API hash。
+You can put several /send and /dl commands on separate lines in one message. Lists are validated before publishing. A malformed URL rejects the list. Image previews include the source URL even if you supplied a caption. Avoid private or signed links that should stay out of the channel.
 
-- `ADMIN_ID`: 机器人拥有者（你本人）的 ID。可从 [GetIDs Bot](https://t.me/getidsbot) 获取。
+## Resource and hosting limits
 
-- `LOG_CHANNEL_ID`: 用于存放记录的频道 ID。_可留空_。
+- Up to 32 waiting jobs, 500 items per request and 256 KiB per list. Queued jobs live in memory and are lost on restart.
+- One active file, two Telegram upload workers, up to three HTTP attempts with a 45-minute timeout each. Telegram flood waits pause the affected call. Progress updates are throttled to ten seconds.
+- Allow disk space in TMPDIR for the largest download, up to 2000 MiB. Use disk-backed storage. A memory-backed temporary directory counts against RAM. Linux releases the file on close or process exit.
+- JPEG, PNG and WebP previews are limited to 8 megapixels and 32 MiB of input. The JPEG fits within 1280 × 1280 and 1 MiB. Larger images and failed previews fall back to the original. GOMEMLIMIT is a soft Go runtime target.
+- Render and Railway use the Dockerfile. Render Free can sleep while the bot waits for Telegram, and local state can disappear on redeployment. For continuous service use an always-on host with persistent /app/data and enough outbound bandwidth. Cloudzyro deployment is unverified.
 
-- `DEFAULT_LANG`: [ `zh_CN` / `en_US` ] 用户的默认语言。
+## Migration and checks
 
-- `MAX_DOWNLOADING`: 允许用户同时上传文件的数量（建议 `1`–`3`）。
+The Go version starts a separate session and fresh counters and settings. It does not import the previous TypeScript app’s JSON cache or settings.
 
-- `DOWNLOAD_DC_ID`: [ 可选 ] 下载文件时使用的 [Telegram 数据中心](https://docs.pyrogram.org/faq/what-are-the-ip-addresses-of-telegram-data-centers)。默认为 5，改为您机器人所在的 DC 可提高下载速度。
-
-- `DOWNLOAD_WORKERS`: [ 可选 ] 同时下载文件的分块数。默认为 5，提高此项可提高下载速度。
-
-- `PARALLEL_DOWNLOADS`: [ 可选 ] 批量模式下同时下载的 URL 数量。默认为 3。
-
-- `MAX_CACHE_MB`: [ 可选 ] 缓存目录达到多少 MB 后开始清理。默认为 500。
-
-- `ALLOWED_USERS`: [ 可选 ] 允许使用机器人的用户 ID，以逗号分隔。留空则所有人可用。
-
-## 贡献翻译
-
-1. 在 `/src/i18n` 文件夹下新建文件，以 `[语言代码].json` 命名（如有短杠 `-`，改为下划线 `_`）。示例：`zh_CN.json`。
-
-2. 参照 `zh_CN.json` 或 `en_US.json` 进行翻译。所有属性必须翻译。
+Run `go vet ./...` and `go test -bench Stream -benchtime=1x -benchmem` for local checks. The benchmark streams 100 MiB from a local HTTP server without contacting Telegram. For a live check use a private test channel and confirm /stats, a small /send upload, a preview and /cancel before trying large batches.

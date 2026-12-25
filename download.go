@@ -1,0 +1,137 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"mime"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"os"
+	"path"
+	"strings"
+	"syscall"
+	"time"
+)
+
+const listLimit = 256 << 10
+const fileLimit = 2000 << 20
+
+var tooLarge = errors.New("file exceeds limit")
+
+// Check the actual dial destination, including redirects and DNS changes.
+func checkAddress(address string) error {
+	ap, err := netip.ParseAddrPort(address)
+	if err != nil {
+		return err
+	}
+	ip := ap.Addr().Unmap()
+	if !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() ||
+		netip.MustParsePrefix("100.64.0.0/10").Contains(ip) ||
+		netip.MustParsePrefix("64:ff9b::/96").Contains(ip) ||
+		ip.String() == "168.63.129.16" {
+		return errors.New("non-public destination")
+	}
+	return nil
+}
+
+var web = &http.Client{Timeout: 45 * time.Minute, Transport: &http.Transport{
+	DialContext:         (&net.Dialer{Timeout: 15 * time.Second, ControlContext: publicOnly}).DialContext,
+	TLSHandshakeTimeout: 15 * time.Second, ResponseHeaderTimeout: 30 * time.Second, IdleConnTimeout: 30 * time.Second,
+}}
+
+func publicOnly(_ context.Context, _, addr string, _ syscall.RawConn) error {
+	return checkAddress(addr)
+}
+
+func validURL(s string) bool {
+	u, e := url.Parse(s)
+	return e == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Hostname() != "" && u.User == nil
+}
+
+func fetch(ctx context.Context, raw string, f *os.File, limit int64) (string, error) {
+	return fetchProgress(ctx, raw, f, limit, nil)
+}
+
+type progressWriter struct {
+	file    *os.File
+	written int64
+	report  func(string, int64)
+}
+
+func (w *progressWriter) Write(p []byte) (int, error) {
+	n, err := w.file.Write(p)
+	w.written += int64(n)
+	if w.report != nil {
+		w.report("↓", w.written)
+	}
+	return n, err
+}
+
+func fetchProgress(ctx context.Context, raw string, f *os.File, limit int64, report func(string, int64)) (string, error) {
+	if !validURL(raw) {
+		return "", errors.New("invalid URL")
+	}
+	var last error
+	for attempt := 0; attempt < 3; attempt++ {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return "", ctx.Err()
+			case <-time.After(time.Second * time.Duration(attempt)):
+			}
+		}
+		if err := f.Truncate(0); err != nil {
+			return "", err
+		}
+		if _, err := f.Seek(0, 0); err != nil {
+			return "", err
+		}
+		req, err := http.NewRequestWithContext(ctx, "GET", raw, nil)
+		if err != nil {
+			return "", err
+		}
+		res, err := web.Do(req)
+		if err != nil {
+			last = err
+			continue
+		}
+		if res.StatusCode != 200 {
+			res.Body.Close()
+			last = fmt.Errorf("HTTP %d", res.StatusCode)
+			if res.StatusCode < 500 && res.StatusCode != 429 {
+				break
+			}
+			continue
+		}
+		if res.ContentLength > limit {
+			res.Body.Close()
+			return "", tooLarge
+		}
+		n, err := io.Copy(&progressWriter{file: f, report: report}, io.LimitReader(res.Body, limit+1))
+		res.Body.Close()
+		if n > limit {
+			return "", tooLarge
+		}
+		if err != nil {
+			last = err
+			continue
+		}
+		if n == 0 {
+			return "", errors.New("empty download")
+		}
+		name := path.Base(res.Request.URL.Path)
+		if _, p, e := mime.ParseMediaType(res.Header.Get("Content-Disposition")); e == nil && p["filename"] != "" {
+			name = path.Base(strings.ReplaceAll(p["filename"], "\\", "/"))
+		}
+		if name == "/" || name == "." || name == ".." || len(name) > 240 {
+			name = "download"
+		}
+		_, err = f.Seek(0, 0)
+		return name, err
+	}
+	return "", last
+}
