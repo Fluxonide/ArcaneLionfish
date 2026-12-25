@@ -19,7 +19,7 @@ go build -ldflags="-s -w" -o arcanelionfish .
 GOMEMLIMIT=256MiB GOMAXPROCS=1 ./arcanelionfish
 ```
 
-Alternatively run `docker compose up -d --build`. Compose uses a named volume for /app/data. Native runs store settings, counts and the Telegram session in ./data. Keep these files private. Set Go runtime variables in the shell or container environment before startup.
+Alternatively run `docker compose up -d --build`. Compose uses a named volume for /app/data. Native runs store settings, counts and the Telegram session in ./data. Keep these files private. Native runs accept GOMEMLIMIT in MiB and GOMAXPROCS from .env. Shell variables take precedence.
 
 ## Private chat commands
 
