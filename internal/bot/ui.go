@@ -22,25 +22,9 @@ func keyboard(rows ...tg.KeyboardButtonRow) *tg.ReplyInlineMarkup {
 }
 
 func (b *bot) preferences(r *request, action string) (int, error) {
-	id := r.peer.UserID
-	if _, err := b.db.Exec("INSERT OR IGNORE INTO users(id) VALUES(?)", id); err != nil {
-		return 0, err
-	}
-	switch action {
-	case "en", "zh":
-		if _, err := b.db.Exec("UPDATE users SET lang=? WHERE id=?", action, id); err != nil {
-			return 0, err
-		}
-	case "on", "off":
-		if _, err := b.db.Exec("UPDATE users SET preview=? WHERE id=?", action == "on", id); err != nil {
-			return 0, err
-		}
-	}
-	var total int
-	var lang string
-	err := b.db.QueryRow("SELECT total,preview,lang FROM users WHERE id=?", id).Scan(&total, &r.preview, &lang)
-	r.zh = lang == "zh"
-	return total, err
+	u, err := b.db.Preferences(r.peer.UserID, action)
+	r.preview, r.zh = u.Preview, u.Language == "zh"
+	return u.Total, err
 }
 
 func (b *bot) menu(ctx context.Context, r request, action string, edit int) error {
@@ -50,7 +34,7 @@ func (b *bot) menu(ctx context.Context, r request, action string, edit int) erro
 	}
 	tr := r.tr
 	id := r.peer.UserID
-	active, waiting := b.queue.snapshot(id)
+	active, waiting := b.queue.Snapshot(id)
 	state := tr("Ready", "就绪")
 	if active {
 		state = tr("Transferring", "传输中")
@@ -87,7 +71,7 @@ func (b *bot) menu(ctx context.Context, r request, action string, edit int) erro
 		text = tr("<b>Cancel all transfers?</b>\n\nThis stops your current transfer and clears your queue. Published files stay in the channel.", "<b>取消全部传输？</b>\n\n停止当前任务并清空你的队列。已发布的文件不受影响。")
 		keys = keyboard(row(button(tr("Keep going", "继续"), "stats"), button(tr("Cancel all", "取消全部"), "stop")))
 	case "stop":
-		b.queue.stop(id)
+		b.queue.Stop(id)
 		text = tr("<b>Cancelled</b>\nYour queue is clear.", "<b>已取消</b>\n队列已清空。")
 		keys = keyboard(back)
 	default:
@@ -134,7 +118,7 @@ func (b *bot) callback(ctx context.Context, e tg.Entities, q *tg.UpdateBotCallba
 		if action != fmt.Sprintf("live:%d", progress.r.msg) {
 			return nil
 		}
-		active, _ := b.queue.snapshot(q.UserID)
+		active, _ := b.queue.Snapshot(q.UserID)
 		if !active {
 			return nil
 		}

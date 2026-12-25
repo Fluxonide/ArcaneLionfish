@@ -4,7 +4,7 @@ A private Telegram uploader written in Go. It uses gotd/td over MTProto, one FIF
 
 ## Project layout
 
-The root `main.go` starts the application. Bot code and its tests live in `internal/bot/`. Run commands from the repository root so the bot finds its existing `.env` and `data/`.
+The entry point is `cmd/bot/main.go`. Start the bot with `go run ./cmd/bot`. Packages under `internal/` handle Telegram commands and progress (`bot`), downloads and uploads (`transfer`), scheduling (`queue`), Telegram pacing (`ratelimit`), SQLite (`storage`) and environment settings (`config`). Tests live alongside each package. Run commands from the repository root so the bot finds its existing `.env` and `data/`.
 
 ## Run on Linux
 
@@ -19,7 +19,7 @@ Stop any previous instance before starting the bot. Run one replica.
 
 ```sh
 go test ./...
-go build -ldflags="-s -w" -o arcanelionfish .
+go build -ldflags="-s -w" -o arcanelionfish ./cmd/bot
 GOMEMLIMIT=256MiB GOMAXPROCS=1 ./arcanelionfish
 ```
 
@@ -71,4 +71,4 @@ Hosted lists can include surrounding text. Image previews include the source URL
 
 The Go version starts a separate session and fresh counters and settings. It does not import the previous TypeScript app’s JSON cache or settings.
 
-Run `go vet ./...` and `go test -bench Stream -benchtime=1x -benchmem ./internal/bot` for local checks. The benchmark streams 100 MiB from a local HTTP server without contacting Telegram. For a live check use a private test channel and confirm /stats, a small /send upload, a preview and /cancel before trying large batches.
+Run `go vet ./...` and `go test -bench Stream -benchtime=1x -benchmem ./internal/transfer` for local checks. The benchmark streams 100 MiB from a local HTTP server without contacting Telegram. For a live check use a private test channel and confirm /stats, a small /send upload, a preview and /cancel before trying large batches.

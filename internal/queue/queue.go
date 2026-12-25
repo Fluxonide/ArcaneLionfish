@@ -1,4 +1,4 @@
-package bot
+package queue
 
 import (
 	"context"
@@ -10,7 +10,7 @@ type job struct {
 	run  func(context.Context)
 }
 
-type jobQueue struct {
+type Queue struct {
 	mu      sync.Mutex
 	pending []job
 	wake    chan struct{}
@@ -18,9 +18,10 @@ type jobQueue struct {
 	cancel  context.CancelFunc
 }
 
-func (q *jobQueue) init() { q.wake = make(chan struct{}, 1) }
+func New() *Queue { return &Queue{wake: make(chan struct{}, 1)} }
 
-func (q *jobQueue) add(j job) bool {
+func (q *Queue) Add(user int64, run func(context.Context)) bool {
+	j := job{user, run}
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	if len(q.pending) >= 32 {
@@ -34,7 +35,7 @@ func (q *jobQueue) add(j job) bool {
 	return true
 }
 
-func (q *jobQueue) stop(user int64) {
+func (q *Queue) Stop(user int64) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	if q.active == user {
@@ -50,7 +51,7 @@ func (q *jobQueue) stop(user int64) {
 	q.pending = keep
 }
 
-func (q *jobQueue) work(ctx context.Context) error {
+func (q *Queue) Run(ctx context.Context) error {
 	for ctx.Err() == nil {
 		q.mu.Lock()
 		if len(q.pending) == 0 {
@@ -77,7 +78,7 @@ func (q *jobQueue) work(ctx context.Context) error {
 	return ctx.Err()
 }
 
-func (q *jobQueue) snapshot(user int64) (bool, int) {
+func (q *Queue) Snapshot(user int64) (bool, int) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	pending := 0

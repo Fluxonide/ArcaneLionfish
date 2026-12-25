@@ -3,15 +3,17 @@ package bot
 import (
 	"context"
 	"fmt"
-	"github.com/gotd/td/tgerr"
 	"log"
 	"strings"
 	"sync"
 	"time"
 
+	"arcanelionfish/internal/transfer"
+
 	"github.com/gotd/td/telegram/message/styling"
 	"github.com/gotd/td/telegram/message/unpack"
 	"github.com/gotd/td/tg"
+	"github.com/gotd/td/tgerr"
 )
 
 func shortTitle(s string) string {
@@ -165,7 +167,7 @@ func (p *progress) render(final bool, requestedID int) {
 	}
 	r := p.r
 	var buttons []tg.KeyboardButtonClass
-	if validURL(v.source) && len(v.source) < 1024 {
+	if transfer.ValidURL(v.source) && len(v.source) < 1024 {
 		buttons = append(buttons, &tg.KeyboardButtonURL{Text: r.tr("Source ↗", "来源 ↗"), URL: v.source})
 	}
 	if final {

@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"arcanelionfish/internal/transfer"
+
 	"github.com/gotd/td/tg"
 )
 
@@ -54,7 +56,7 @@ func (b *bot) handle(ctx context.Context, e tg.Entities, u *tg.UpdateNewMessage)
 		if doc, ok := v.Document.(*tg.Document); ok {
 			for _, a := range doc.Attributes {
 				if n, ok := a.(*tg.DocumentAttributeFilename); ok && strings.HasSuffix(strings.ToLower(n.FileName), ".txt") {
-					if doc.Size > listLimit {
+					if doc.Size > transfer.ListLimit {
 						return reply(r.tr("List exceeds 256 KiB", "列表超过 256 KiB"))
 					}
 					r.list = doc
@@ -64,7 +66,7 @@ func (b *bot) handle(ctx context.Context, e tg.Entities, u *tg.UpdateNewMessage)
 		}
 	}
 	if !r.mirror && r.list == nil {
-		cmd, args := split(r.text)
+		cmd, args := transfer.Split(r.text)
 		cmd, _, _ = strings.Cut(cmd, "@")
 		switch cmd {
 		case "/start", "/help", "/stats":
@@ -92,23 +94,15 @@ func (b *bot) handle(ctx context.Context, e tg.Entities, u *tg.UpdateNewMessage)
 			}
 			return reply(fmt.Sprintf("Delete request accepted for %d messages.", len(ids)))
 		default:
-			if cmd != "/s" && cmd != "/send" && cmd != "/dl" && cmd != "/d" && !validURL(cmd) {
+			if cmd != "/s" && cmd != "/send" && cmd != "/dl" && cmd != "/d" && !transfer.ValidURL(cmd) {
 				return b.menu(ctx, r, "help", 0)
 			}
 		}
 	}
-	if !b.queue.add(job{id, func(c context.Context) { b.process(c, r) }}) {
+	if !b.queue.Add(id, func(c context.Context) { b.process(c, r) }) {
 		return reply(r.tr("Queue full", "队列已满"))
 	}
 	return nil
-}
-
-func split(s string) (string, string) {
-	i := strings.IndexAny(s, " \t\r\n")
-	if i < 0 {
-		return s, ""
-	}
-	return s[:i], strings.TrimSpace(s[i:])
 }
 
 var link = regexp.MustCompile(`^https://t\.me/c/([0-9]+)/([0-9]+)$`)
@@ -145,7 +139,7 @@ func (b *bot) batch(ctx context.Context, r request, header, source string, p *pr
 	v := progressView{header: header, source: source, start: time.Now()}
 	p.set(v)
 	p.render(false, 0)
-	items, err := b.items(ctx, r)
+	items, err := b.files.Items(ctx, r.text, r.list, r.mirror)
 	if err != nil {
 		v.summary = r.tr("Invalid or unavailable list or URL.", "列表或链接无效。")
 		p.set(v)
@@ -171,7 +165,7 @@ func (b *bot) batch(ctx context.Context, r request, header, source string, p *pr
 		if r.mirror {
 			_, err = b.send.To(b.channel).ForwardIDs(r.peer, r.msg).Send(ctx)
 		} else {
-			err = b.transfer(ctx, item, r.preview, report)
+			err = b.files.Upload(ctx, item, r.preview, report)
 		}
 		if err != nil {
 			if ctx.Err() != nil {
@@ -179,11 +173,123 @@ func (b *bot) batch(ctx context.Context, r request, header, source string, p *pr
 			}
 			log.Printf("item %d failed (%T)", i+1, err)
 			v.failed++
-		} else if _, err = b.db.Exec("UPDATE users SET total=total+1 WHERE id=?", r.peer.UserID); err != nil {
+		} else if err = b.db.RecordUpload(r.peer.UserID); err != nil {
 			log.Print(err)
 		}
 		v.finished++
 		p.set(v)
 	}
 	return v.finished - v.failed, v.failed
+}
+
+type block struct{ text, cmd, arg string }
+
+func blocks(r request) []block {
+	if r.mirror || r.list != nil || !strings.HasPrefix(r.text, "/") {
+		return []block{{text: r.text}}
+	}
+	parts := strings.Split(r.text, "\n/")
+	result := make([]block, 0, len(parts))
+	for i, text := range parts {
+		if i > 0 {
+			text = "/" + text
+		}
+		text = strings.TrimSpace(text)
+		cmd, arg := transfer.Split(text)
+		cmd, _, _ = strings.Cut(cmd, "@")
+		switch cmd {
+		case "/s":
+			cmd = "/send"
+		case "/d":
+			cmd = "/dl"
+		}
+		result = append(result, block{text, cmd, arg})
+	}
+	return result
+}
+
+func (b *bot) process(ctx context.Context, r request) {
+
+	plan := blocks(r)
+	total := 0
+	for _, part := range plan {
+		if part.cmd == "/dl" {
+			total++
+		}
+	}
+	start := time.Now()
+	var live *progress
+	var index, success, failed int
+	var finalHeader string
+	defer func() {
+		if live == nil {
+			return
+		}
+		label := finalHeader
+		if total > 1 {
+			label = fmt.Sprintf(r.tr("All %d batches complete", "全部 %d 批已完成"), total)
+		}
+		summary := fmt.Sprintf("%s\n%s · %s", bar(success+failed, success+failed), counts(r, success, failed), time.Since(start).Round(time.Second))
+		live.mu.Lock()
+		if total <= 1 && live.view.summary != "" {
+			summary = live.view.summary
+		}
+		if total > 1 {
+			live.view.source = ""
+		}
+		live.mu.Unlock()
+		live.finish(label, summary)
+	}()
+	notify := func(s string) { _, _ = b.send.To(r.peer).Text(ctx, s) }
+	var title string
+	for _, part := range plan {
+		if ctx.Err() != nil {
+			return
+		}
+		r.text = part.text
+		if part.cmd == "/send" {
+			if r.peer.UserID != b.admin {
+				notify("Admin only")
+				continue
+			}
+			raw, _ := transfer.Split(part.arg)
+			if !transfer.ValidURL(raw) {
+				if part.arg == "" {
+					notify("Usage: /s TEXT or /s URL [caption]")
+					continue
+				}
+				_, err := b.send.To(b.channel).NoWebpage().StyledText(ctx, transfer.Formatted(part.arg))
+				if err != nil {
+					notify("Failed to send heading.")
+					continue
+				}
+				title, _, _ = strings.Cut(part.arg, "\n")
+				if strings.HasPrefix(title, "#") {
+					_, title = transfer.Split(title)
+				}
+				if total == 0 {
+					notify("Message sent to log channel.")
+				}
+				continue
+			}
+		}
+		header := r.tr("Transfer", "传输")
+		source := ""
+		if part.cmd == "/dl" {
+			index++
+			header = fmt.Sprintf(r.tr("Batch %d/%d", "批次 %d/%d"), index, total)
+			if title != "" {
+				header += "\n" + shortTitle(title)
+			}
+			source = part.arg
+			title = ""
+		}
+		if live == nil {
+			live = b.newProgress(ctx, r)
+		}
+		finalHeader = header
+		ok, bad := b.batch(ctx, r, header, source, live)
+		success += ok
+		failed += bad
+	}
 }

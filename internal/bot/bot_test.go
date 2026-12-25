@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"image"
 	"image/jpeg"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,8 +14,10 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
-	"unicode/utf16"
+
+	"arcanelionfish/internal/queue"
+	"arcanelionfish/internal/storage"
+	"arcanelionfish/internal/transfer"
 
 	"github.com/gotd/td/bin"
 	"github.com/gotd/td/telegram"
@@ -24,59 +25,8 @@ import (
 	"github.com/gotd/td/tg"
 )
 
-func TestPublicAddress(t *testing.T) {
-	for _, a := range []string{"127.0.0.1:80", "[::1]:80", "[::ffff:10.2.3.4]:80", "169.254.169.254:80", "100.100.100.200:80", "192.168.1.1:443", "[fd00::1]:443"} {
-		if checkAddress(a) == nil {
-			t.Error(a)
-		}
-	}
-	if checkAddress("1.1.1.1:443") != nil {
-		t.Fatal("public address rejected")
-	}
-}
-
-func TestFetch(t *testing.T) {
-	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Disposition", `attachment; filename="../../test.jpg"`)
-		io.WriteString(w, "12345")
-	}))
-	defer s.Close()
-	old := web
-	defer func() { web = old }()
-	web = s.Client()
-	f, err := temporary()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	if _, err = os.Stat(f.Name()); !os.IsNotExist(err) {
-		t.Error("file still linked")
-	}
-	if _, err = fetch(t.Context(), s.URL, f, 4); err != tooLarge {
-		t.Fatal(err)
-	}
-	name, err := fetch(t.Context(), s.URL, f, 5)
-	if err != nil || name != "test.jpg" {
-		t.Fatal(name, err)
-	}
-	data, err := io.ReadAll(f)
-	if err != nil || string(data) != "12345" {
-		t.Fatal(data, err)
-	}
-}
-
 func TestCommands(t *testing.T) {
 	b := bot{}
-	items, err := b.items(t.Context(), request{text: "/send https://example.org/a hi\nthere"})
-	if err != nil || len(items) != 1 || items[0].caption != "hi\nthere" {
-		t.Fatal(items, err)
-	}
-	if _, err = parseList("https://example.org\nfile:///etc/test"); err == nil {
-		t.Fatal("expected rejection")
-	}
-	if items, err = parseList("https://one.test\nhttps://two.test"); err != nil || len(items) != 2 {
-		t.Fatal(items, err)
-	}
 	if !slices.Equal(deleteIDs("https://t.me/c/42/8 https://t.me/c/42/10", 42), []int{8, 9, 10}) {
 		t.Error("range")
 	}
@@ -85,136 +35,23 @@ func TestCommands(t *testing.T) {
 			t.Error(s)
 		}
 	}
-	if len(utf16.Encode([]rune(caption(string(bytes.Repeat([]byte("😀"), 700)))))) > 1024 {
-		t.Error("long caption")
-	}
 	if err := b.handle(t.Context(), tg.Entities{}, &tg.UpdateNewMessage{Message: &tg.Message{PeerID: &tg.PeerUser{UserID: 1}}}); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func TestPreview(t *testing.T) {
-	f, err := temporary()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	if err = jpeg.Encode(f, image.NewGray(image.Rect(0, 0, 6000, 4002)), nil); err != nil {
-		t.Fatal(err)
-	}
-	if err = f.Truncate(33 << 20); err != nil {
-		t.Fatal(err)
-	}
-	if !imageFile(f) {
-		t.Fatal("JPEG not detected")
-	}
-	for _, size := range []int{1280, 1024} {
-		data, err := preview(t.Context(), f, size)
-		if err != nil {
-			t.Fatal(err)
-		}
-		cfg, err := jpeg.DecodeConfig(bytes.NewReader(data))
-		if err != nil || cfg.Width != size || cfg.Height != int(float64(size)*4002/6000+0.5) || len(data) > 1_000_000 {
-			t.Fatal(cfg, len(data), err)
-		}
-		t.Logf("6000x4002 => %dx%d, %d bytes", cfg.Width, cfg.Height, len(data))
-	}
-}
-
-func TestQueue(t *testing.T) {
-	var q jobQueue
-	q.init()
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
-	defer cancel()
-	started := make(chan struct{})
-	q.add(job{1, func(c context.Context) { close(started); <-c.Done() }})
-	q.add(job{1, func(context.Context) { t.Error("canceled job ran") }})
-	q.add(job{2, func(context.Context) { cancel() }})
-	done := make(chan error, 1)
-	go func() { done <- q.work(ctx) }()
-	select {
-	case <-started:
-		q.stop(1)
-	case <-ctx.Done():
-		t.Fatal("worker stalled")
-	}
-	if err := <-done; err != context.Canceled {
-		t.Fatal(err)
-	}
-}
-
-func TestStore(t *testing.T) {
-	t.Chdir(t.TempDir())
-	if err := os.Mkdir("data", 0700); err != nil {
-		t.Fatal(err)
-	}
-	db, err := openStore()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = db.Exec("INSERT INTO users(id) VALUES(1); UPDATE users SET preview=0,total=total+1,lang='zh' WHERE id=1"); err != nil {
-		t.Fatal(err)
-	}
-	if err = db.Close(); err != nil {
-		t.Fatal(err)
-	}
-	db, err = openStore()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	var total int
-	var preview bool
-	var lang string
-	err = db.QueryRow("SELECT total,preview,lang FROM users WHERE id=1").Scan(&total, &preview, &lang)
-	if err != nil || total != 1 || preview || lang != "zh" {
-		t.Fatal(err, total, preview, lang)
-	}
-}
-
 func TestMultipleCommands(t *testing.T) {
 	b := bot{}
-	var items []item
+	var items []transfer.Item
 	for _, part := range blocks(request{text: "/send https://one.test title\nsecond line\n/send https://two.test more"}) {
-		parsed, err := b.commandItems(t.Context(), part.text)
+		parsed, err := b.files.CommandItems(t.Context(), part.text)
 		if err != nil {
 			t.Fatal(err)
 		}
 		items = append(items, parsed...)
 	}
-	if len(items) != 2 || items[0].caption != "title\nsecond line" || items[1].caption != "more" {
+	if len(items) != 2 || items[0].Caption != "title\nsecond line" || items[1].Caption != "more" {
 		t.Fatal(items)
-	}
-}
-
-func BenchmarkStream(b *testing.B) {
-	const size = 100 << 20
-	block := make([]byte, 1<<16)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		for i := 0; i < size/len(block); i++ {
-			if _, err := w.Write(block); err != nil {
-				return
-			}
-		}
-	}))
-	defer server.Close()
-	old := web
-	defer func() { web = old }()
-	web = server.Client()
-	f, err := temporary()
-	if err != nil {
-		b.Fatal(err)
-	}
-	defer f.Close()
-	b.SetBytes(size)
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		if _, err = fetch(b.Context(), server.URL, f, fileLimit); err != nil {
-			b.Fatal(err)
-		}
-		if info, err := f.Stat(); err != nil || info.Size() != size {
-			b.Fatal("incomplete transfer")
-		}
 	}
 }
 
@@ -223,7 +60,7 @@ func TestPairedBatches(t *testing.T) {
 	if err := os.Mkdir("data", 0700); err != nil {
 		t.Fatal(err)
 	}
-	db, err := openStore()
+	db, err := storage.Open()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -257,9 +94,7 @@ func TestPairedBatches(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	old := web
-	defer func() { web = old }()
-	web = srv.Client()
+
 	var summary string
 	var photos, docs, privateMessages int
 	var mu sync.Mutex
@@ -340,16 +175,22 @@ func TestPairedBatches(t *testing.T) {
 		return nil
 	})
 	b := bot{api: tg.NewClient(rpc), admin: 42, db: db, channel: &tg.InputPeerChannel{ChannelID: 123}, send: message.NewSender(tg.NewClient(rpc))}
-	b.queue.init()
+	b.queue = queue.New()
+	b.files = transfer.Service{HTTP: srv.Client(), Send: b.send, API: b.api, Channel: b.channel}
 	var text strings.Builder
 	for i := 0; i < 12; i++ {
 		fmt.Fprintf(&text, "/s #one #two Title %d & more\n\n<a href=\"https://example.org/%d?a=1&b=2#post\">Source</a>\n/d %s/list/%d\n", i, i, srv.URL, i)
 	}
 	err = b.handle(t.Context(), tg.Entities{}, &tg.UpdateNewMessage{Message: &tg.Message{PeerID: &tg.PeerUser{UserID: 42}, Message: text.String()}})
-	if err != nil || len(b.queue.pending) != 1 {
+	if _, n := b.queue.Snapshot(42); err != nil || n != 1 {
 		t.Fatal("message rejected", err)
 	}
-	b.queue.pending[0].run(t.Context())
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	b.queue.Add(42, func(context.Context) { cancel() })
+	if err := b.queue.Run(ctx); err != context.Canceled {
+		t.Fatal(err)
+	}
 	if privateMessages != 1 {
 		t.Fatalf("expected one live message, got %d", privateMessages)
 	}
