@@ -2,6 +2,51 @@
 
 A private Telegram uploader written in Go. It uses gotd/td over MTProto, one FIFO transfer worker and SQLite. It forwards existing Telegram media directly and streams HTTP downloads to temporary disk before uploading the original as a document.
 
+## Fast installation
+
+For a Docker host, use the prebuilt Linux amd64 image from a published release. It includes libvips and skips compilation and apt installation on the host. The first pull still downloads the runtime libraries. Copy the image reference from the release notes into the command below. Sign in to GHCR first if the package is private.
+
+```sh
+export BOT_IMAGE=ghcr.io/fluxonide/arcanelionfish:v1.0.0
+docker compose -f compose.release.yaml up -d --pull always
+```
+
+The tag above is an example. Run from the project directory with your existing .env to reuse the same Compose project and named data volume. For a managed Docker host, choose a prebuilt image deployment and use the published image reference. A Git deployment using the Dockerfile still builds from source.
+
+### Native Linux amd64 archive
+
+Download `arcanelionfish-linux-amd64.tar.gz` and `SHA256SUMS` together. The archive includes the executable, example configuration, README and license. Use a compatible glibc Linux host with CA certificates. Install libvips once for previews. Go and a compiler are only needed to build from source.
+
+```sh
+sha256sum -c SHA256SUMS
+tar -xzf arcanelionfish-linux-amd64.tar.gz
+test -f .env || cp .env.example .env
+# Set credentials in .env before starting the bot.
+./arcanelionfish
+```
+
+Keep your existing .env and data directory when upgrading. Stop the previous instance before replacing the executable. The archive never contains those private files.
+
+### Building releases
+
+Run `make dist` from the repository root on Linux amd64 with the build dependencies below and GNU Make. The output is in `dist/`. Run `./dist/arcanelionfish` from the root to use your local configuration.
+
+Push a version tag on a commit containing `.github/workflows/release.yml`. GitHub Actions tests the Linux amd64 image, publishes it to GHCR and attaches the native archive and checksum to a GitHub Release. It creates the release automatically. If the release already exists, the workflow updates the assets and preserves its notes.
+
+| Tag example | GitHub Release | Docker tags |
+| --- | --- | --- |
+| `v1.2.3-rc.1` | Prerelease | `v1.2.3-rc.1`, `rc` |
+| `v1.2.3` | Stable and latest | `v1.2.3`, `latest` |
+
+For a release candidate, run these commands from the commit you want to publish.
+
+```sh
+git tag v1.2.3-rc.1
+git push origin v1.2.3-rc.1
+```
+
+For a stable build, use `v1.2.3` in both commands. Replace the examples with unused version numbers. Each successful publication updates only its own Docker alias. Pin an exact tag to keep a deployment on one version. The workflow requires package and repository content write access. Regular branch pushes do not publish releases.
+
 ## Project layout
 
 The entry point is `cmd/bot/main.go`. Start the bot with `go run ./cmd/bot`. Packages under `internal/` handle Telegram commands and progress (`bot`), downloads and uploads (`transfer`), scheduling (`queue`), Telegram pacing (`ratelimit`), SQLite (`storage`) and environment settings (`config`). Tests live alongside each package. Run commands from the repository root so the bot finds its existing `.env` and `data/`.
