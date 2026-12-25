@@ -183,7 +183,7 @@ func (b *bot) transfer(ctx context.Context, it item, show bool, report func(stri
 	if _, err = f.Seek(0, 0); err != nil {
 		return err
 	}
-	up := uploader.NewUploader(b.client.API()).WithThreads(2).WithProgress(&uploadProgress{report: report})
+	up := uploader.NewUploader(b.api).WithThreads(2).WithProgress(&uploadProgress{report: report})
 	file, err := up.Upload(ctx, uploader.NewUpload(name, f, info.Size()))
 	if err != nil {
 		return err

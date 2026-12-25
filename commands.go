@@ -106,7 +106,7 @@ func (b *bot) handle(ctx context.Context, e tg.Entities, u *tg.UpdateNewMessage)
 			if len(ids) == 0 {
 				return reply("Use two ordered t.me/c links from the log channel (max 100 messages).")
 			}
-			_, err := b.client.API().ChannelsDeleteMessages(ctx, &tg.ChannelsDeleteMessagesRequest{Channel: &tg.InputChannel{ChannelID: b.channel.ChannelID, AccessHash: b.channel.AccessHash}, ID: ids})
+			_, err := b.api.ChannelsDeleteMessages(ctx, &tg.ChannelsDeleteMessagesRequest{Channel: &tg.InputChannel{ChannelID: b.channel.ChannelID, AccessHash: b.channel.AccessHash}, ID: ids})
 			if err != nil {
 				return reply("Delete failed. Check channel permissions.")
 			}
