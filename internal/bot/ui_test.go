@@ -2,14 +2,18 @@ package bot
 
 import (
 	"context"
-	"github.com/gotd/td/bin"
-	"github.com/gotd/td/telegram"
-	"github.com/gotd/td/telegram/message"
-	"github.com/gotd/td/tg"
 	"os"
 	"strings"
 	"testing"
 	"time"
+
+	"arcanelionfish/internal/queue"
+	"arcanelionfish/internal/storage"
+
+	"github.com/gotd/td/bin"
+	"github.com/gotd/td/telegram"
+	"github.com/gotd/td/telegram/message"
+	"github.com/gotd/td/tg"
 )
 
 func TestMenuAndProgress(t *testing.T) {
@@ -17,7 +21,7 @@ func TestMenuAndProgress(t *testing.T) {
 	if err := os.Mkdir("data", 0700); err != nil {
 		t.Fatal(err)
 	}
-	db, err := openStore()
+	db, err := storage.Open()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +56,7 @@ func TestMenuAndProgress(t *testing.T) {
 		return nil
 	}))
 	b := bot{admin: 42, db: db, api: api, send: message.NewSender(api)}
-	b.queue.init()
+	b.queue = queue.New()
 	ctx := t.Context()
 	peer := &tg.PeerUser{UserID: 42}
 	if err := b.handle(ctx, tg.Entities{}, &tg.UpdateNewMessage{Message: &tg.Message{PeerID: peer, Message: "/start"}}); err != nil {
@@ -89,15 +93,17 @@ func TestMenuAndProgress(t *testing.T) {
 	if _, err := b.preferences(&r, ""); err != nil || r.preview || r.zh {
 		t.Fatal(err, r)
 	}
-	b.queue.add(job{user: 42})
-	b.queue.add(job{user: 43})
+	b.queue.Add(42, func(context.Context) {})
+	b.queue.Add(43, func(context.Context) {})
 	click("stats")
 	click("confirm")
-	if len(b.queue.pending) != 2 {
+	if _, n := b.queue.Snapshot(42); n != 1 {
 		t.Fatal("cancelled before confirmation")
 	}
 	click("stop")
-	if len(b.queue.pending) != 1 || b.queue.pending[0].user != 43 || answered != 10 {
+	_, a := b.queue.Snapshot(42)
+	_, z := b.queue.Snapshot(43)
+	if a != 0 || z != 1 || answered != 10 {
 		t.Fatal("cancellation or acknowledgment failed", answered)
 	}
 	url := "https://example.org/list"

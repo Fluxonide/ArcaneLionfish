@@ -1,4 +1,4 @@
-package bot
+package ratelimit
 
 import (
 	"context"
@@ -58,13 +58,13 @@ func groupFor(in bin.Encoder) rpcGroup {
 }
 
 // The primary client and download DC connections share one cooldown.
-type telegramLimits struct {
+type Limiter struct {
 	mu    sync.Mutex
 	until time.Time
 	next  [groupCount]time.Time
 }
 
-func (l *telegramLimits) acquire(ctx context.Context, g rpcGroup) error {
+func (l *Limiter) acquire(ctx context.Context, g rpcGroup) error {
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -88,7 +88,7 @@ func (l *telegramLimits) acquire(ctx context.Context, g rpcGroup) error {
 	}
 }
 
-func (l *telegramLimits) backoff(g rpcGroup, err error) bool {
+func (l *Limiter) backoff(g rpcGroup, err error) bool {
 	wait, global := tgerr.AsFloodWait(err)
 	if !global {
 		slow, ok := tgerr.AsType(err, "SLOWMODE_WAIT")
@@ -112,7 +112,7 @@ func (l *telegramLimits) backoff(g rpcGroup, err error) bool {
 	return true
 }
 
-func (l *telegramLimits) wrap(next tg.Invoker) telegram.InvokeFunc {
+func (l *Limiter) Wrap(next tg.Invoker) telegram.InvokeFunc {
 	return func(ctx context.Context, in bin.Encoder, out bin.Decoder) error {
 		g := groupFor(in)
 		for {
@@ -125,5 +125,13 @@ func (l *telegramLimits) wrap(next tg.Invoker) telegram.InvokeFunc {
 			}
 			// Reuse the original RPC and random ID on an explicit wait response.
 		}
+	}
+}
+func pause(ctx context.Context, d time.Duration) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(d):
+		return nil
 	}
 }

@@ -1,4 +1,4 @@
-package bot
+package transfer
 
 import (
 	"context"
@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-const listLimit = 256 << 10
+const ListLimit = 256 << 10
 const fileLimit = 2000 << 20
 
 var tooLarge = errors.New("file exceeds limit")
@@ -47,13 +47,13 @@ func publicOnly(_ context.Context, _, addr string, _ syscall.RawConn) error {
 	return checkAddress(addr)
 }
 
-func validURL(s string) bool {
+func ValidURL(s string) bool {
 	u, e := url.Parse(s)
 	return e == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Hostname() != "" && u.User == nil
 }
 
-func fetch(ctx context.Context, raw string, f *os.File, limit int64) (string, error) {
-	return fetchProgress(ctx, raw, f, limit, nil)
+func (b *Service) fetch(ctx context.Context, raw string, f *os.File, limit int64) (string, error) {
+	return b.fetchProgress(ctx, raw, f, limit, nil)
 }
 
 type progressWriter struct {
@@ -71,8 +71,8 @@ func (w *progressWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
-func fetchProgress(ctx context.Context, raw string, f *os.File, limit int64, report func(string, int64)) (string, error) {
-	if !validURL(raw) {
+func (b *Service) fetchProgress(ctx context.Context, raw string, f *os.File, limit int64, report func(string, int64)) (string, error) {
+	if !ValidURL(raw) {
 		return "", errors.New("invalid URL")
 	}
 	var last error
@@ -98,13 +98,17 @@ func fetchProgress(ctx context.Context, raw string, f *os.File, limit int64, rep
 		req.Header.Set("Referer", origin+"/")
 		req.Header.Set("Accept-Language", "en-US,en;q=0.9")
 		req.Header.Set("Cache-Control", "no-cache")
-		if limit == listLimit {
+		if limit == ListLimit {
 			req.Header.Set("Accept", "text/plain,text/html,*/*")
 		} else {
 			req.Header.Set("Accept", "image/*,video/*,*/*")
 			req.Header.Set("Origin", origin)
 		}
-		res, err := web.Do(req)
+		client := b.HTTP
+		if client == nil {
+			client = web
+		}
+		res, err := client.Do(req)
 		if err != nil {
 			last = err
 			continue
@@ -144,4 +148,17 @@ func fetchProgress(ctx context.Context, raw string, f *os.File, limit int64, rep
 		return name, err
 	}
 	return "", last
+}
+
+// Unlink immediately so cancellation and process exits cannot leave downloads behind.
+func temporary() (*os.File, error) {
+	f, err := os.CreateTemp("", "lionfish-*")
+	if err != nil {
+		return nil, err
+	}
+	if err = os.Remove(f.Name()); err != nil {
+		f.Close()
+		return nil, err
+	}
+	return f, nil
 }

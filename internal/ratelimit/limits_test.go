@@ -1,4 +1,4 @@
-package bot
+package ratelimit
 
 import (
 	"context"
@@ -13,7 +13,7 @@ import (
 )
 
 func TestSharedFloodWait(t *testing.T) {
-	var l telegramLimits
+	var l Limiter
 	if !l.backoff(channelPosts, tgerr.New(420, "FLOOD_WAIT_3")) {
 		t.Fatal("missed flood")
 	}
@@ -26,7 +26,7 @@ func TestSharedFloodWait(t *testing.T) {
 		t.Fatal("shortened cooldown")
 	}
 	for _, rpc := range []bin.Encoder{&tg.UploadGetFileRequest{}, &tg.MessagesEditMessageRequest{}, &tg.MessagesSetBotCallbackAnswerRequest{}, &tg.UploadSaveBigFilePartRequest{}} {
-		dc := l.wrap(telegram.InvokeFunc(func(context.Context, bin.Encoder, bin.Decoder) error { t.Fatal("called during flood wait"); return nil }))
+		dc := l.Wrap(telegram.InvokeFunc(func(context.Context, bin.Encoder, bin.Decoder) error { t.Fatal("called during flood wait"); return nil }))
 		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
 		err := dc.Invoke(ctx, rpc, nil)
 		cancel()
@@ -37,7 +37,7 @@ func TestSharedFloodWait(t *testing.T) {
 }
 
 func TestSlowModeAndPacing(t *testing.T) {
-	var l telegramLimits
+	var l Limiter
 	peer := &tg.InputPeerChannel{ChannelID: 1}
 	if !l.backoff(channelPosts, tgerr.New(420, "SLOWMODE_WAIT_5")) {
 		t.Fatal("missed slow mode")
@@ -59,10 +59,10 @@ func TestSlowModeAndPacing(t *testing.T) {
 }
 
 func TestRetrySameRPC(t *testing.T) {
-	var l telegramLimits
+	var l Limiter
 	req := &tg.UploadSaveFilePartRequest{FileID: 42}
 	tries := 0
-	rpc := l.wrap(telegram.InvokeFunc(func(_ context.Context, in bin.Encoder, _ bin.Decoder) error {
+	rpc := l.Wrap(telegram.InvokeFunc(func(_ context.Context, in bin.Encoder, _ bin.Decoder) error {
 		tries++
 		if in != req {
 			t.Fatal("changed request")

@@ -2,101 +2,67 @@ package bot
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"log"
 	"net/http"
 	"os"
 	"os/signal"
-	"runtime"
-	"runtime/debug"
-	"strconv"
 	"strings"
 	"sync/atomic"
 	"syscall"
 	"time"
 
+	"arcanelionfish/internal/config"
+	"arcanelionfish/internal/queue"
+	"arcanelionfish/internal/ratelimit"
+	"arcanelionfish/internal/storage"
+	"arcanelionfish/internal/transfer"
+
 	"github.com/gotd/td/session"
 	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/telegram/message"
 	"github.com/gotd/td/tg"
-	"github.com/joho/godotenv"
-	_ "github.com/mattn/go-sqlite3"
 )
 
 type bot struct {
-	limits     telegramLimits
-	current    atomic.Pointer[progress]
-	replyDelay time.Duration
-	client     *telegram.Client
-	api        *tg.Client
-	send       *message.Sender
-	channel    *tg.InputPeerChannel
-	admin      int64
-	allowed    map[int64]bool
-	db         *sql.DB
-	queue      jobQueue
+	limits  ratelimit.Limiter
+	current atomic.Pointer[progress]
+	files   transfer.Service
+	client  *telegram.Client
+	api     *tg.Client
+	send    *message.Sender
+	channel *tg.InputPeerChannel
+	admin   int64
+	allowed map[int64]bool
+	db      *storage.Store
+	queue   *queue.Queue
 }
 
-func number(key, s string) int64 {
-	n, e := strconv.ParseInt(strings.TrimSpace(s), 10, 64)
-	if e != nil || n <= 0 {
-		log.Fatalf("Invalid %s", key)
-	}
-	return n
-}
-
-// Run loads the local configuration and starts the Telegram bot.
+// Run starts the Telegram bot and its transfer worker.
 func Run() error {
-	// Go reads runtime settings before main. Apply local .env defaults here.
-	_, memSet := os.LookupEnv("GOMEMLIMIT")
-	_, cpuSet := os.LookupEnv("GOMAXPROCS")
-	if err := godotenv.Load(); err != nil && !os.IsNotExist(err) {
-		log.Fatal("Cannot read .env. Check file permissions and syntax.")
+	cfg, err := config.Load()
+	if err != nil {
+		return err
 	}
-	if v := os.Getenv("GOMEMLIMIT"); !memSet && v != "" {
-		mib, ok := strings.CutSuffix(v, "MiB")
-		if !ok {
-			log.Fatal("Use MiB for GOMEMLIMIT in .env")
-		}
-		n := number("GOMEMLIMIT", mib)
-		if n > 1<<43-1 {
-			log.Fatal("GOMEMLIMIT too large")
-		}
-		debug.SetMemoryLimit(n << 20)
-	}
-	if v := os.Getenv("GOMAXPROCS"); !cpuSet && v != "" {
-		runtime.GOMAXPROCS(int(number("GOMAXPROCS", v)))
-	}
+	b := &bot{admin: cfg.Admin, allowed: cfg.Allowed, queue: queue.New()}
+	token, channelID := cfg.Token, cfg.ChannelID
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	id := number("API_ID", os.Getenv("API_ID"))
-	hash, token := os.Getenv("API_HASH"), os.Getenv("BOT_TOKEN")
-	if hash == "" || token == "" {
-		return errors.New("API_HASH and BOT_TOKEN required")
-	}
-	b := &bot{replyDelay: 3 * time.Second, admin: number("ADMIN_ID", os.Getenv("ADMIN_ID")), allowed: map[int64]bool{}}
-	for _, s := range strings.Split(os.Getenv("ALLOWED_USERS"), ",") {
-		if strings.TrimSpace(s) != "" {
-			b.allowed[number("ALLOWED_USERS", s)] = true
-		}
-	}
-	channelID := number("LOG_CHANNEL_ID", strings.TrimPrefix(os.Getenv("LOG_CHANNEL_ID"), "-100"))
 	if err := os.MkdirAll("data", 0700); err != nil {
 		return err
 	}
-	db, err := openStore()
+	db, err := storage.Open()
 	if err != nil {
 		return err
 	}
 	defer db.Close()
 	b.db = db
 	dispatch := tg.NewUpdateDispatcher()
-	b.queue.init()
-	b.client = telegram.NewClient(int(id), hash, telegram.Options{
+
+	b.client = telegram.NewClient(cfg.APIID, cfg.Hash, telegram.Options{
 		SessionStorage: &session.FileStorage{Path: "data/go-session.json"},
-		UpdateHandler:  dispatch, Middlewares: []telegram.Middleware{telegram.MiddlewareFunc(b.limits.wrap)},
+		UpdateHandler:  dispatch, Middlewares: []telegram.Middleware{telegram.MiddlewareFunc(b.limits.Wrap)},
 	})
 	b.api = b.client.API()
 	b.send = message.NewSender(b.api)
@@ -117,7 +83,7 @@ func Run() error {
 			return nil
 		}
 	})
-	if port := os.Getenv("PORT"); port != "" {
+	if port := cfg.Port; port != "" {
 		srv := &http.Server{Addr: ":" + port, ReadHeaderTimeout: 5 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path != "/" && r.URL.Path != "/health" {
 				http.NotFound(w, r)
@@ -162,23 +128,9 @@ func Run() error {
 		if b.channel == nil {
 			return errors.New("channel unavailable")
 		}
+		b.files = transfer.Service{Client: b.client, Limits: &b.limits, API: b.api, Send: b.send, Channel: b.channel, ReplyDelay: 3 * time.Second}
 		close(ready)
 		log.Print("Bot ready")
-		return b.queue.work(c)
+		return b.queue.Run(c)
 	})
-}
-
-func openStore() (*sql.DB, error) {
-	db, err := sql.Open("sqlite3", "data/bot.sqlite")
-	if err != nil {
-		return nil, err
-	}
-
-	db.SetMaxOpenConns(1)
-
-	if _, err = db.Exec("CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, total INTEGER DEFAULT 0, preview INTEGER DEFAULT 1, lang TEXT DEFAULT 'en')"); err != nil {
-		db.Close()
-		return nil, err
-	}
-	return db, nil
 }
