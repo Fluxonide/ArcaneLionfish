@@ -3,6 +3,7 @@ package bot
 import (
 	"context"
 	"fmt"
+	"log"
 	"runtime/debug"
 	"strings"
 	"time"
@@ -139,4 +140,78 @@ func (b *bot) callback(ctx context.Context, e tg.Entities, q *tg.UpdateBotCallba
 		return b.menu(ctx, request{peer: peer}, "confirm", 0)
 	}
 	return b.menu(ctx, request{peer: peer}, action, q.MsgID)
+}
+
+func (b *bot) registerCommands(ctx context.Context) {
+	baseEN := []tg.BotCommand{
+		{Command: "start", Description: "Open main menu"},
+		{Command: "d", Description: "Download a hosted list"},
+		{Command: "cancel", Description: "Stop your transfers"},
+		{Command: "stats", Description: "View your queue"},
+		{Command: "settings", Description: "Previews and language"},
+		{Command: "help", Description: "How to send"},
+	}
+	baseZH := []tg.BotCommand{
+		{Command: "start", Description: "打开主菜单"},
+		{Command: "d", Description: "下载列表"},
+		{Command: "cancel", Description: "取消传输"},
+		{Command: "stats", Description: "查看队列"},
+		{Command: "settings", Description: "预览和语言"},
+		{Command: "help", Description: "发送方法"},
+	}
+	for _, set := range []struct {
+		lang string
+		cmds []tg.BotCommand
+	}{
+		{"", baseEN},
+		{"zh", baseZH},
+	} {
+		if _, err := b.api.BotsSetBotCommands(ctx, &tg.BotsSetBotCommandsRequest{
+			Scope:    &tg.BotCommandScopeDefault{},
+			LangCode: set.lang,
+			Commands: set.cmds,
+		}); err != nil {
+			log.Printf("WARN  Failed to register bot commands (%s): %v", set.lang, err)
+		}
+	}
+	if b.admin == 0 {
+		return
+	}
+	users, err := b.api.UsersGetUsers(ctx, []tg.InputUserClass{&tg.InputUser{UserID: b.admin}})
+	if err != nil {
+		return
+	}
+	var adminPeer *tg.InputPeerUser
+	for _, u := range users {
+		if user, ok := u.(*tg.User); ok && user.ID == b.admin {
+			adminPeer = &tg.InputPeerUser{UserID: user.ID, AccessHash: user.AccessHash}
+			break
+		}
+	}
+	if adminPeer == nil {
+		return
+	}
+	adminEN := append(append([]tg.BotCommand(nil), baseEN...),
+		tg.BotCommand{Command: "s", Description: "Post heading or send file"},
+		tg.BotCommand{Command: "del", Description: "Delete channel message range"},
+	)
+	adminZH := append(append([]tg.BotCommand(nil), baseZH...),
+		tg.BotCommand{Command: "s", Description: "发送标题或文件"},
+		tg.BotCommand{Command: "del", Description: "批量删除频道消息"},
+	)
+	for _, set := range []struct {
+		lang string
+		cmds []tg.BotCommand
+	}{
+		{"", adminEN},
+		{"zh", adminZH},
+	} {
+		if _, err := b.api.BotsSetBotCommands(ctx, &tg.BotsSetBotCommandsRequest{
+			Scope:    &tg.BotCommandScopePeer{Peer: adminPeer},
+			LangCode: set.lang,
+			Commands: set.cmds,
+		}); err != nil {
+			log.Printf("WARN  Failed to register admin commands (%s): %v", set.lang, err)
+		}
+	}
 }

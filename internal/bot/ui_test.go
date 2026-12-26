@@ -136,7 +136,7 @@ func TestMenuAndProgress(t *testing.T) {
 	}
 	select {
 	case text := <-timerEdit:
-		if !strings.Contains(text, "File 6 of 42") {
+		if !strings.Contains(text, "File 6/42") {
 			t.Fatal(text)
 		}
 	case <-time.After(8 * time.Second):
@@ -147,4 +147,35 @@ func TestMenuAndProgress(t *testing.T) {
 		t.Fatal(body)
 	}
 	click("open_stats")
+}
+
+func TestRegisterCommands(t *testing.T) {
+	var sets []*tg.BotsSetBotCommandsRequest
+	api := tg.NewClient(telegram.InvokeFunc(func(_ context.Context, in bin.Encoder, out bin.Decoder) error {
+		switch v := in.(type) {
+		case *tg.BotsSetBotCommandsRequest:
+			sets = append(sets, v)
+			out.(*tg.BoolBox).Bool = &tg.BoolTrue{}
+			return nil
+		case *tg.UsersGetUsersRequest:
+			out.(*tg.UserClassVector).Elems = []tg.UserClass{&tg.User{ID: 42, AccessHash: 99}}
+			return nil
+		default:
+			t.Fatalf("unexpected request %T", in)
+		}
+		return nil
+	}))
+	b := bot{admin: 42, api: api}
+	b.registerCommands(t.Context())
+	if len(sets) != 4 {
+		t.Fatalf("expected 4 command registrations, got %d", len(sets))
+	}
+	if _, ok := sets[0].Scope.(*tg.BotCommandScopeDefault); !ok || len(sets[0].Commands) != 6 {
+		t.Fatalf("unexpected default commands: %+v", sets[0])
+	}
+	if peer, ok := sets[2].Scope.(*tg.BotCommandScopePeer); !ok || len(sets[2].Commands) != 8 {
+		t.Fatalf("unexpected admin commands: %+v", sets[2])
+	} else if u, ok := peer.Peer.(*tg.InputPeerUser); !ok || u.UserID != 42 || u.AccessHash != 99 {
+		t.Fatalf("unexpected admin peer: %+v", peer.Peer)
+	}
 }
