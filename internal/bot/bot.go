@@ -129,6 +129,7 @@ func Run() error {
 			return errors.New("channel unavailable")
 		}
 		b.files = transfer.Service{Client: b.client, Limits: &b.limits, API: b.api, Send: b.send, Channel: b.channel, ReplyDelay: 3 * time.Second}
+		b.registerCommands(c)
 		close(ready)
 		log.Print("INFO  Bot ready · Telegram connected")
 		if cfg.Port != "" {

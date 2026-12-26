@@ -18,22 +18,42 @@ import (
 
 func shortTitle(s string) string {
 	chars := []rune(s)
-	if len(chars) > 72 {
-		return string(chars[:71]) + "…"
+	if len(chars) > 64 {
+		return string(chars[:63]) + "…"
 	}
 	return s
 }
 
-func bar(finished, total int) string {
+func barParts(finished, total int) (string, string) {
 	percent := 0
 	if total > 0 {
 		percent = 100 * min(max(finished, 0), total) / total
 	}
-	filled := percent * 12 / 100
+	const width = 20
+	filled := percent * width / 100
 	if finished > 0 && total > 0 && filled == 0 {
 		filled = 1
 	}
-	return fmt.Sprintf("%s%s  %d%%", strings.Repeat("▰", filled), strings.Repeat("▱", 12-filled), percent)
+	track := strings.Repeat("█", filled) + strings.Repeat("░", width-filled)
+	return track, fmt.Sprintf("%d%%", percent)
+}
+
+func bar(finished, total int) string {
+	track, pct := barParts(finished, total)
+	return track + "  " + pct
+}
+
+func formatBytes(n int64) string {
+	switch {
+	case n >= 1<<30:
+		return fmt.Sprintf("%.2f GiB", float64(n)/(1<<30))
+	case n >= 1<<20:
+		return fmt.Sprintf("%.1f MiB", float64(n)/(1<<20))
+	case n >= 1<<10:
+		return fmt.Sprintf("%.0f KiB", float64(n)/(1<<10))
+	default:
+		return fmt.Sprintf("%d B", n)
+	}
 }
 
 func counts(r request, done, failed int) string {
@@ -66,42 +86,86 @@ type progressView struct {
 	bytes                          int64
 }
 
-func (v progressView) text(r request) string {
+func (v progressView) styled(r request) (string, []styling.StyledTextOption) {
+	var plain strings.Builder
+	var parts []styling.StyledTextOption
+	addPlain := func(s string) {
+		plain.WriteString(s)
+		parts = append(parts, styling.Plain(s))
+	}
+
+	heading, subheading, hasSub := strings.Cut(v.header, "\n")
+	plain.WriteString(heading)
+	parts = append(parts, styling.Bold(heading))
+	if hasSub && subheading != "" {
+		plain.WriteByte('\n')
+		plain.WriteString(subheading)
+		parts = append(parts, styling.Plain("\n"), styling.Italic(subheading))
+	}
+
 	if v.summary != "" {
-		return v.header + "\n\n" + v.summary
+		addPlain("\n\n")
+		first, rest, hasRest := strings.Cut(v.summary, "\n")
+		if track, pct, ok := strings.Cut(first, "  "); ok && (strings.Contains(track, "█") || strings.Contains(track, "░")) {
+			plain.WriteString(track)
+			plain.WriteString("  ")
+			plain.WriteString(pct)
+			parts = append(parts, styling.Code(track), styling.Plain("  "), styling.Bold(pct))
+			if hasRest {
+				addPlain("\n" + rest)
+			}
+		} else {
+			addPlain(v.summary)
+		}
+		return plain.String(), parts
 	}
+
 	if v.total == 0 {
-		return v.header + "\n\n" + r.tr("Preparing…", "准备中…")
+		addPlain("\n\n" + r.tr("Preparing…", "准备中…"))
+		return plain.String(), parts
 	}
-	phase := r.tr("Downloading", "下载中")
+
+	phase := r.tr("↓ Downloading", "↓ 下载中")
 	switch v.phase {
 	case "waiting":
 		phase = r.tr("Waiting to retry", "等待重试")
 	case "↑":
-		phase = r.tr("Uploading", "上传中")
+		phase = r.tr("↑ Uploading", "↑ 上传中")
 	case "mirror":
-		phase = r.tr("Forwarding", "转发中")
+		phase = r.tr("→ Forwarding", "→ 转发中")
 	case "preview":
 		phase = r.tr("Preparing preview", "生成预览")
 	case "original":
-		phase = r.tr("Sending original", "发送原件")
+		phase = r.tr("↑ Sending original", "↑ 发送原件")
 	}
 	if v.bytes > 0 {
-		phase += fmt.Sprintf(" · %.1f MiB", float64(v.bytes)/(1<<20))
+		phase += " · " + formatBytes(v.bytes)
 	}
-	elapsed := time.Since(v.start)
-	detail := fmt.Sprintf(r.tr("File %d of %d  ·  %s", "文件 %d / %d  ·  %s"), min(v.finished+1, v.total), v.total, phase)
-	footer := counts(r, v.finished-v.failed, v.failed)
+	detail := fmt.Sprintf(r.tr("File %d/%d · %s", "文件 %d/%d · %s"), min(v.finished+1, v.total), v.total, phase)
 	if v.retrying && v.phase != "waiting" {
 		detail = r.tr("Retry · ", "重试 · ") + detail
 	}
+
+	footer := fmt.Sprintf(r.tr("%d done", "已完成 %d"), v.finished-v.failed)
+	if v.failed > 0 {
+		footer += fmt.Sprintf(r.tr(" · %d failed", " · 失败 %d"), v.failed)
+	}
+	elapsed := time.Since(v.start)
 	if v.finished > 0 {
 		eta := elapsed / time.Duration(v.finished) * time.Duration(v.total-v.finished)
 		footer += fmt.Sprintf(r.tr(" · ~%s left", " · 剩余约 %s"), eta.Round(time.Second))
 	} else {
 		footer += " · " + elapsed.Round(time.Second).String()
 	}
-	return v.header + "\n\n" + bar(v.finished, v.total) + "\n" + detail + "\n" + footer
+
+	track, pct := barParts(v.finished, v.total)
+	addPlain("\n\n")
+	plain.WriteString(track)
+	plain.WriteString("  ")
+	plain.WriteString(pct)
+	parts = append(parts, styling.Code(track), styling.Plain("  "), styling.Bold(pct))
+	addPlain("\n" + detail + "\n" + footer)
+	return plain.String(), parts
 }
 
 func (b *bot) newProgress(ctx context.Context, r request) *progress {
@@ -182,19 +246,19 @@ func (p *progress) render(final bool, requestedID int) {
 	if v.header == "" {
 		return
 	}
-	text := v.text(p.r)
+	text, parts := v.styled(p.r)
 	if !final && text == p.last {
 		return
 	}
 	r := p.r
 	var buttons []tg.KeyboardButtonClass
 	if transfer.ValidURL(v.source) && len(v.source) < 1024 {
-		buttons = append(buttons, &tg.KeyboardButtonURL{Text: r.tr("Source ↗", "来源 ↗"), URL: v.source})
+		buttons = append(buttons, &tg.KeyboardButtonURL{Text: "↗", URL: v.source})
 	}
 	if final {
 		buttons = append(buttons, button(r.tr("Transfers", "我的传输"), "open_stats"))
 	} else {
-		buttons = append(buttons, button(r.tr("Refresh", "刷新"), "refresh"), button(r.tr("Cancel…", "取消…"), fmt.Sprintf("live:%d", r.msg)))
+		buttons = append(buttons, button("↻", "refresh"), button("✕", fmt.Sprintf("live:%d", r.msg)))
 	}
 	dst := p.b.send.To(r.peer).NoWebpage().Markup(keyboard(row(buttons...)))
 	ctx := p.ctx
@@ -206,8 +270,6 @@ func (p *progress) render(final bool, requestedID int) {
 		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 		defer cancel()
 	}
-	heading, body, _ := strings.Cut(text, "\n")
-	parts := []styling.StyledTextOption{styling.Bold(heading), styling.Plain("\n" + body)}
 	var err error
 	if p.id == 0 {
 		p.id, err = unpack.MessageID(dst.StyledText(ctx, parts...))
