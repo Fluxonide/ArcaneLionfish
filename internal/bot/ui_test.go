@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -26,19 +27,29 @@ func TestMenuAndProgress(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
+	var mu sync.Mutex
 	var body string
 	var markup tg.ReplyMarkupClass
+	snapshot := func() (string, tg.ReplyMarkupClass) {
+		mu.Lock()
+		defer mu.Unlock()
+		return body, markup
+	}
 	var answered int
 	timerEdit := make(chan string, 1)
 	api := tg.NewClient(telegram.InvokeFunc(func(_ context.Context, in bin.Encoder, out bin.Decoder) error {
 		switch v := in.(type) {
 		case *tg.MessagesSendMessageRequest:
+			mu.Lock()
 			body, markup = v.Message, v.ReplyMarkup
+			mu.Unlock()
 		case *tg.MessagesEditMessageRequest:
 			if v.ID != 81 {
 				t.Fatalf("edited %d", v.ID)
 			}
+			mu.Lock()
 			body, markup = v.Message, v.ReplyMarkup
+			mu.Unlock()
 			if strings.Contains(v.Message, "11%") {
 				select {
 				case timerEdit <- v.Message:
@@ -65,12 +76,13 @@ func TestMenuAndProgress(t *testing.T) {
 	if err := b.handle(ctx, tg.Entities{}, &tg.UpdateNewMessage{Message: &tg.Message{PeerID: peer, Message: "/start"}}); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(body, "v1.0.0-rc.1") || strings.Contains(body, "Ready") {
-		t.Fatalf("unexpected start message: %s", body)
+	if curBody, _ := snapshot(); !strings.Contains(curBody, "v1.0.0-rc.1") || strings.Contains(curBody, "Ready") {
+		t.Fatalf("unexpected start message: %s", curBody)
 	}
 	click := func(action string) {
 		t.Helper()
-		for _, row := range markup.(*tg.ReplyInlineMarkup).Rows {
+		curBody, curMarkup := snapshot()
+		for _, row := range curMarkup.(*tg.ReplyInlineMarkup).Rows {
 			for _, key := range row.Buttons {
 				if cb, ok := key.(*tg.KeyboardButtonCallback); ok && string(cb.Data) == action {
 					if err := b.callback(ctx, tg.Entities{}, &tg.UpdateBotCallbackQuery{Peer: peer, UserID: 42, MsgID: 81, Data: cb.Data}); err != nil {
@@ -80,18 +92,18 @@ func TestMenuAndProgress(t *testing.T) {
 				}
 			}
 		}
-		t.Fatalf("button %q missing from %s", action, body)
+		t.Fatalf("button %q missing from %s", action, curBody)
 	}
 	click("help")
-	if !strings.Contains(body, "/s Title") {
-		t.Fatal(body)
+	if curBody, _ := snapshot(); !strings.Contains(curBody, "/s Title") {
+		t.Fatal(curBody)
 	}
 	click("home")
 	click("settings")
 	click("off")
 	click("zh")
-	if !strings.Contains(body, "设置") {
-		t.Fatal(body)
+	if curBody, _ := snapshot(); !strings.Contains(curBody, "设置") {
+		t.Fatal(curBody)
 	}
 	click("en")
 	click("home")
@@ -117,21 +129,22 @@ func TestMenuAndProgress(t *testing.T) {
 	v := progressView{header: "Batch 1/12\nTitle", source: url, start: time.Now(), total: 42, finished: 3}
 	p.set(v)
 	p.render(false, 0)
-	keys := markup.(*tg.ReplyInlineMarkup).Rows[0].Buttons
-	if keys[0].(*tg.KeyboardButtonURL).URL != url || strings.Contains(body, url) || !strings.Contains(body, "7%") || string(keys[2].(*tg.KeyboardButtonCallback).Data) != "live:55" {
-		t.Fatal(body, keys)
+	curBody, curMarkup := snapshot()
+	keys := curMarkup.(*tg.ReplyInlineMarkup).Rows[0].Buttons
+	if keys[0].(*tg.KeyboardButtonURL).URL != url || strings.Contains(curBody, url) || !strings.Contains(curBody, "7%") || string(keys[2].(*tg.KeyboardButtonCallback).Data) != "live:55" {
+		t.Fatal(curBody, keys)
 	}
 	v.finished = 4
 	v.phase = "↑"
 	p.set(v)
 	click("refresh")
-	if !strings.Contains(body, "9%") || !strings.Contains(body, "Uploading") {
-		t.Fatal(body)
+	if curBody, _ := snapshot(); !strings.Contains(curBody, "9%") || !strings.Contains(curBody, "Uploading") {
+		t.Fatal(curBody)
 	}
 	v.finished = 5
 	p.set(v)
 	click("refresh")
-	if strings.Contains(body, "11%") {
+	if curBody, _ := snapshot(); strings.Contains(curBody, "11%") {
 		t.Fatal("repeated refresh bypassed cooldown")
 	}
 	select {
@@ -143,8 +156,8 @@ func TestMenuAndProgress(t *testing.T) {
 		t.Fatal("timer did not refresh progress")
 	}
 	p.finish("Batch 1/12", bar(42, 42))
-	if !strings.Contains(body, "100%") {
-		t.Fatal(body)
+	if curBody, _ := snapshot(); !strings.Contains(curBody, "100%") {
+		t.Fatal(curBody)
 	}
 	click("open_stats")
 }
