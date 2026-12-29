@@ -17,5 +17,6 @@ package-lock.json
 .kiro
 .env
 
+/goferry
 /arcanelionfish
 /legacy/

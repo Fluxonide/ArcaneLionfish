@@ -8,7 +8,7 @@ COPY cmd/ ./cmd/
 COPY internal/ ./internal/
 RUN --mount=type=cache,target=/root/.cache/go-build \
     mkdir /tests && go test -trimpath -c -o /tests/ ./internal/... && \
-    go build -trimpath -buildvcs=false -ldflags="-s -w -X arcanelionfish/internal/bot.Version=${VERSION}" -o /bot ./cmd/bot
+    go build -trimpath -buildvcs=false -ldflags="-s -w -X goferry/internal/bot.Version=${VERSION}" -o /bot ./cmd/bot
 
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends libvips-tools && rm -r /var/lib/apt/lists/*

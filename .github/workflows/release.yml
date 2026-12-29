@@ -50,7 +50,7 @@ jobs:
           mkdir -p dist
           container=$(docker create "$IMAGE")
           trap 'docker rm "$container"' EXIT
-          docker cp "$container:/app/bot" dist/arcanelionfish
+          docker cp "$container:/app/bot" dist/goferry
           make package
           (cd dist && sha256sum -c SHA256SUMS)
       - uses: docker/login-action@v3
@@ -67,7 +67,7 @@ jobs:
           else
             flags=(--prerelease=false --latest)
           fi
-          assets=(dist/arcanelionfish-linux-amd64.tar.gz dist/SHA256SUMS)
+          assets=(dist/goferry-linux-amd64.tar.gz dist/SHA256SUMS)
           docker push "$IMAGE"
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" "${assets[@]}" --clobber

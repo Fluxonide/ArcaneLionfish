@@ -1,4 +1,4 @@
-module arcanelionfish
+module goferry
 
 go 1.24.0
 

@@ -15,9 +15,9 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"arcanelionfish/internal/queue"
-	"arcanelionfish/internal/storage"
-	"arcanelionfish/internal/transfer"
+	"goferry/internal/queue"
+	"goferry/internal/storage"
+	"goferry/internal/transfer"
 
 	"github.com/gotd/td/bin"
 	"github.com/gotd/td/telegram"

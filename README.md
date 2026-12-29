@@ -1,4 +1,4 @@
-# ArcaneLionfish
+# GoFerry
 
 A private Telegram uploader written in Go (`gotd/td` over MTProto) with a single FIFO transfer worker and SQLite state. It forwards Telegram media directly and streams HTTP(S) downloads to temporary disk before uploading the original file.
 
@@ -11,7 +11,7 @@ Copy `.env.example` to `.env` and fill in your credentials before starting. Keep
 Uses the published GHCR image with `libvips` included (no local compilation or `apt` setup):
 
 ```sh
-export BOT_IMAGE=ghcr.io/fluxonide/arcanelionfish:v1.0.0-rc.1
+export BOT_IMAGE=ghcr.io/fluxonide/goferry:v1.0.0-rc.1
 docker compose -f compose.release.yaml up -d --pull always
 ```
 
@@ -19,13 +19,13 @@ Run from the project directory to reuse your `.env` and named `bot-data` volume.
 
 ### Native Binary (Linux amd64)
 
-Requires `libvips` on the host (`libvips-tools` on Debian/Ubuntu, `libvips` on Arch) for image previews. Download `arcanelionfish-linux-amd64.tar.gz` and `SHA256SUMS` from a [GitHub Release](https://github.com/Fluxonide/ArcaneLionfish/releases):
+Requires `libvips` on the host (`libvips-tools` on Debian/Ubuntu, `libvips` on Arch) for image previews. Download `goferry-linux-amd64.tar.gz` and `SHA256SUMS` from a [GitHub Release](https://github.com/Fluxonide/GoFerry/releases):
 
 ```sh
 sha256sum -c SHA256SUMS
-tar -xzf arcanelionfish-linux-amd64.tar.gz
+tar -xzf goferry-linux-amd64.tar.gz
 test -f .env || cp .env.example .env
-./arcanelionfish
+./goferry
 ```
 
 ### Build from Source
@@ -34,8 +34,8 @@ Requires Go 1.24+, a C compiler (CGO for SQLite), and `libvips`:
 
 ```sh
 go test ./...
-go build -ldflags="-s -w" -o arcanelionfish ./cmd/bot
-GOMEMLIMIT=256MiB GOMAXPROCS=1 ./arcanelionfish
+go build -ldflags="-s -w" -o goferry ./cmd/bot
+GOMEMLIMIT=256MiB GOMAXPROCS=1 ./goferry
 ```
 
 Or build and run with Docker Compose:
@@ -111,7 +111,7 @@ Place `/s` and `/d` commands at the start of lines to post headings before each 
   go test ./...
   go test -bench Stream -benchtime=1x -benchmem ./internal/transfer
   ```
-- **Local release archive** (Linux amd64): `make dist` outputs `arcanelionfish-linux-amd64.tar.gz` and `SHA256SUMS` to `dist/`.
+- **Local release archive** (Linux amd64): `make dist` outputs `goferry-linux-amd64.tar.gz` and `SHA256SUMS` to `dist/`.
 - **CI Releases**: Pushing a tag triggers `.github/workflows/release.yml` to test the Docker image, push to GHCR, and attach binaries to a GitHub Release:
   - `v1.2.3-rc.1` → Prerelease + `:rc` Docker tag
   - `v1.2.3` → Stable/Latest release + `:latest` Docker tag

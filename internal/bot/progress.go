@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"arcanelionfish/internal/transfer"
+	"goferry/internal/transfer"
 
 	"github.com/gotd/td/telegram/message/styling"
 	"github.com/gotd/td/telegram/message/unpack"

@@ -14,7 +14,7 @@ import (
 	"time"
 	"unicode/utf16"
 
-	"arcanelionfish/internal/ratelimit"
+	"goferry/internal/ratelimit"
 
 	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/telegram/message"

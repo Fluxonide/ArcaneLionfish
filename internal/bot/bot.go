@@ -13,11 +13,11 @@ import (
 	"syscall"
 	"time"
 
-	"arcanelionfish/internal/config"
-	"arcanelionfish/internal/queue"
-	"arcanelionfish/internal/ratelimit"
-	"arcanelionfish/internal/storage"
-	"arcanelionfish/internal/transfer"
+	"goferry/internal/config"
+	"goferry/internal/queue"
+	"goferry/internal/ratelimit"
+	"goferry/internal/storage"
+	"goferry/internal/transfer"
 
 	"github.com/gotd/td/session"
 	"github.com/gotd/td/telegram"

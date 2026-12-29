@@ -13,7 +13,7 @@ import (
 	"github.com/gotd/td/tgerr"
 )
 
-// Version is injected at build time via -ldflags "-X arcanelionfish/internal/bot.Version=...".
+// Version is injected at build time via -ldflags "-X goferry/internal/bot.Version=...".
 var Version = "dev"
 
 func buildVersion() string {
@@ -90,7 +90,7 @@ func (b *bot) menu(ctx context.Context, r request, action string, edit int) erro
 		text = tr("<b>Cancelled</b>\nYour queue is clear.", "<b>已取消</b>\n队列已清空。")
 		keys = keyboard(back)
 	default:
-		text = fmt.Sprintf(tr("<b>ArcaneLionfish</b>  ·  %s\n\nSend a link, a .txt list or Telegram media.\n\n%d published  ·  %d queued", "<b>ArcaneLionfish</b>  ·  %s\n\n发送链接、.txt 列表或 Telegram 媒体。\n\n已发布 %d 个  ·  等待中 %d 个"), buildVersion(), total, waiting)
+		text = fmt.Sprintf(tr("<b>GoFerry</b>  ·  %s\n\nSend a link, a .txt list or Telegram media.\n\n%d published  ·  %d queued", "<b>GoFerry</b>  ·  %s\n\n发送链接、.txt 列表或 Telegram 媒体。\n\n已发布 %d 个  ·  等待中 %d 个"), buildVersion(), total, waiting)
 		keys = keyboard(row(button(tr("Transfers", "我的传输"), "stats"), button(tr("Settings", "设置"), "settings")), row(button(tr("How to send", "发送方法"), "help")))
 	}
 	dst := b.send.To(r.peer).NoWebpage().Markup(keys)

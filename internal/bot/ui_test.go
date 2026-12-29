@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"arcanelionfish/internal/queue"
-	"arcanelionfish/internal/storage"
+	"goferry/internal/queue"
+	"goferry/internal/storage"
 
 	"github.com/gotd/td/bin"
 	"github.com/gotd/td/telegram"
