@@ -1,4 +1,4 @@
-![GoFerry](assets/banner.jpg)
+![GoFerry](assets/cover.png)
 
 # GoFerry
 
