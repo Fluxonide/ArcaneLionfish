@@ -68,13 +68,14 @@ jobs:
             flags=(--prerelease=false --latest)
           fi
           assets=(dist/goferry-linux-amd64.tar.gz dist/SHA256SUMS)
+          notes="![GoFerry](https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${GITHUB_REF_NAME}/assets/banner.jpg)"$'\n\n'"Linux amd64 image with libvips included: $IMAGE. Tracking image: $ALIAS. The native archive requires libvips-tools for image previews."
           docker push "$IMAGE"
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" "${assets[@]}" --clobber
-            gh release edit "$GITHUB_REF_NAME" "${flags[@]}"
+            gh release edit "$GITHUB_REF_NAME" "${flags[@]}" --notes "$notes"
           else
             gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" \
-              "${flags[@]}" --notes "Linux amd64 image with libvips included: $IMAGE. Tracking image: $ALIAS. The native archive requires libvips-tools for image previews." \
+              "${flags[@]}" --notes "$notes" \
               "${assets[@]}"
           fi
           docker tag "$IMAGE" "$ALIAS"
