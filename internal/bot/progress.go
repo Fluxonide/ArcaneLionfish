@@ -253,7 +253,7 @@ func (p *progress) render(final bool, requestedID int) {
 	r := p.r
 	var buttons []tg.KeyboardButtonClass
 	if transfer.ValidURL(v.source) && len(v.source) < 1024 {
-		buttons = append(buttons, &tg.KeyboardButtonURL{Text: "↗", URL: v.source})
+		buttons = append(buttons, &tg.KeyboardButtonURL{Text: "↗\uFE0E", URL: v.source})
 	}
 	if final {
 		buttons = append(buttons, button(r.tr("Transfers", "我的传输"), "open_stats"))
