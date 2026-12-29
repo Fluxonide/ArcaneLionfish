@@ -1,6 +1,9 @@
 **
 !go.mod
 !go.sum
+!assets/
+!assets/embed.go
+!assets/cover.png
 !cmd/
 !cmd/**/*.go
 !internal/
