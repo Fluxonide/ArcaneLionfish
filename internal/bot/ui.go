@@ -8,9 +8,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gotd/td/telegram/message"
 	"github.com/gotd/td/telegram/message/html"
 	"github.com/gotd/td/tg"
 	"github.com/gotd/td/tgerr"
+
+	"goferry/assets"
 )
 
 // Version is injected at build time via -ldflags "-X goferry/internal/bot.Version=...".
@@ -95,7 +98,11 @@ func (b *bot) menu(ctx context.Context, r request, action string, edit int) erro
 	}
 	dst := b.send.To(r.peer).NoWebpage().Markup(keys)
 	if edit == 0 {
-		_, err = dst.StyledText(ctx, html.String(nil, text))
+		if action == "start" {
+			_, err = dst.Upload(message.FromBytes("cover.png", assets.Cover)).Photo(ctx, html.String(nil, text))
+		} else {
+			_, err = dst.StyledText(ctx, html.String(nil, text))
+		}
 	} else {
 		_, err = dst.Edit(edit).StyledText(ctx, html.String(nil, text))
 	}

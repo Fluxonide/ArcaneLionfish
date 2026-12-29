@@ -39,7 +39,17 @@ func TestMenuAndProgress(t *testing.T) {
 	timerEdit := make(chan string, 1)
 	api := tg.NewClient(telegram.InvokeFunc(func(_ context.Context, in bin.Encoder, out bin.Decoder) error {
 		switch v := in.(type) {
+		case *tg.UploadSaveFilePartRequest:
+			out.(*tg.BoolBox).Bool = &tg.BoolTrue{}
+			return nil
 		case *tg.MessagesSendMessageRequest:
+			mu.Lock()
+			body, markup = v.Message, v.ReplyMarkup
+			mu.Unlock()
+		case *tg.MessagesSendMediaRequest:
+			if _, ok := v.Media.(*tg.InputMediaUploadedPhoto); !ok {
+				t.Fatalf("unexpected media %T", v.Media)
+			}
 			mu.Lock()
 			body, markup = v.Message, v.ReplyMarkup
 			mu.Unlock()
