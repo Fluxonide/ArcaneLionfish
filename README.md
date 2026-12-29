@@ -1,3 +1,5 @@
+![GoFerry](assets/banner.jpg)
+
 # GoFerry
 
 A private Telegram uploader written in Go (`gotd/td` over MTProto) with a single FIFO transfer worker and SQLite state. It forwards Telegram media directly and streams HTTP(S) downloads to temporary disk before uploading the original file.
